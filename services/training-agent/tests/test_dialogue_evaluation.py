@@ -79,6 +79,39 @@ def test_real_loop_retains_messages_and_selection_between_turns():
     assert 'fixture-ride' not in json.dumps(other.requests)
 
 
+@pytest.mark.parametrize('request_text,plan', [
+    ('建议下一次训练，只有45分钟。', '下一次轻松骑45分钟'),
+    ('安排本周剩下三天，每次45分钟。', '第一天轻松骑45分钟，第二天休息，第三天轻松骑45分钟'),
+])
+@pytest.mark.parametrize('tool', ['generate_training_advice', 'summarize_recent_training_load'])
+def test_coaching_synthesizes_evidence_and_retains_scope(request_text, plan, tool):
+    case = next(c for c in load_dialogues([CASES/'dialogues-validation.jsonl'])
+                if c['case_id'] == 'coaching-duration')
+    first, followup = case['turns']
+    first['input'] = '基于最近3次骑行，' + request_text
+    followup['input'] = '改成30分钟，强度低一点'
+    revised = plan.replace('45分钟', '30分钟').replace('轻松骑', '更低强度骑行')
+    activate = call('activate_skill', {'skill_id': 'coach-training'})
+    client = ScriptedClient([
+        activate, call('resolve_activities', {'kind': 'recent', 'limit': 3, 'sport_type': 'cycling'}),
+        call(tool, {}), say('恢复未知。' + plan),
+        activate, call(tool, {}), say('恢复未知。' + revised),
+    ])
+    result = run_dialogue(case, client=client)
+    for index, (turn, expected) in enumerate(zip(result['turns'], [plan, revised], strict=True)):
+        assert turn['selected_activity_keys'] == ['fixture-ride-1', 'fixture-ride-2', 'fixture-ride-3']
+        calls = [entry['name'] for entry in turn['trace']['tool_calls']]
+        assert calls == ['activate_skill', *(['resolve_activities'] if index == 0 else []), tool]
+        assert '恢复未知。' + expected in turn['result']['answer']
+    assert result['passed']
+    for turn, synthesis in zip(case['turns'], [client.requests[3], client.requests[-1]]):
+        assert not synthesis['tools']
+        messages = json.dumps(synthesis['messages'], ensure_ascii=False)
+        assert turn['input'] in messages
+        assert turn['tool_outputs'][tool]['answer'] in messages
+    assert plan in messages
+
+
 def test_unconfigured_tool_cannot_be_default_success():
     case = {'case_id':'missing-fixture','split':'test','turns':[{
         'input':'下载最新1条 Garmin 活动',

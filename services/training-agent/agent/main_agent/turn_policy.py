@@ -45,6 +45,13 @@ def activation_note(skill_id: str, message: str) -> str:
     return ""
 
 
+def direct_tool_answer(skill_id: str | None, name: str, output: object) -> str:
+    """A terminal result can close tool use while still requiring synthesis."""
+    if skill_id == "coach-training" and name != "ask_user_clarification":
+        return ""
+    return str(output.get("answer") or "").strip() if isinstance(output, dict) else ""
+
+
 def is_terminal_tool_result(name: str, output: object) -> bool:
     """Whether a successful tool result closes the business-tool phase."""
     if name == "ask_user_clarification":

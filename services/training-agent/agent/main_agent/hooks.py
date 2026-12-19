@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from agent.main_agent.tool_result import is_failed_tool_output, remember_failed_action
-from agent.main_agent.turn_policy import is_terminal_tool_result
+from agent.main_agent.turn_policy import direct_tool_answer, is_terminal_tool_result
 from agent.runtime.models import ToolExecution
 from agent.tools.display import format_tool_args, summarize_tool_output, tool_label
 
@@ -145,10 +145,7 @@ class ToolLoopHooks:
         terminal_allowed = self.terminal_tool_names is None or name in self.terminal_tool_names
         if terminal_allowed and is_terminal_tool_result(name, output):
             self.final_response_only = True
-            if isinstance(output, dict):
-                answer = str(output.get("answer") or "").strip()
-                if answer:
-                    self.terminal_answer = answer
+            self.terminal_answer = direct_tool_answer(self.context.active_skill_id, name, output) or None
         if failed and name in self.stop_on_failed_tools:
             self.stop_after_tool_round = True
         if self.verbose:

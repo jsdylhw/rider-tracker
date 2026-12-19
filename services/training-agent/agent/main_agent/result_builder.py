@@ -109,18 +109,18 @@ def build_completed_result(
 
 def _current_terminal_answer(context: AgentContext) -> str:
     """Return a complete answer produced by a terminal tool this turn."""
-    from agent.main_agent.turn_policy import is_terminal_tool_result
+    from agent.main_agent.turn_policy import direct_tool_answer, is_terminal_tool_result
 
     for execution in reversed(context.execution_trace):
         if not isinstance(execution, dict):
             continue
         result = execution.get("result")
-        if not is_terminal_tool_result(str(execution.get("tool") or ""), result):
+        name = str(execution.get("tool") or "")
+        if not is_terminal_tool_result(name, result):
             continue
-        if isinstance(result, dict):
-            answer = str(result.get("answer") or "").strip()
-            if answer:
-                return answer
+        answer = direct_tool_answer(context.active_skill_id, name, result)
+        if answer:
+            return answer
     return ""
 
 
