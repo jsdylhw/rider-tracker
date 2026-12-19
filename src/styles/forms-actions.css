@@ -1,3 +1,19 @@
+.ride-recovery {
+    width: min(440px, calc(100vw - 40px));
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 24px;
+    color: var(--text);
+    background: var(--card-bg);
+    box-shadow: var(--shadow);
+}
+
+.ride-recovery::backdrop { background: rgb(15 23 42 / 45%); }
+.ride-recovery h2 { margin: 0; font-size: 1.3rem; }
+.ride-recovery p { color: var(--muted); line-height: 1.6; }
+.ride-recovery form > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.ride-recovery button[value="discard"] { color: var(--danger); }
+
 .section-title-row {
     justify-content: space-between;
     align-items: start;

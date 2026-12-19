@@ -107,10 +107,27 @@ export function isRouteReadyForRide(route) {
         && route?.isDraft !== true;
 }
 
+export function routePointIndex(points, distanceMeters) {
+    let low = 0, high = points.length;
+    while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (points[mid].distanceMeters < distanceMeters) low = mid + 1;
+        else high = mid;
+    }
+    return low;
+}
+
 export function getSegmentAtDistance(route, distanceMeters) {
     const boundedDistance = Math.max(0, distanceMeters);
-    const current = route.segments.find((segment) => boundedDistance < segment.endDistanceMeters);
-    return current ?? route.segments.at(-1) ?? null;
+    const segments = route.segments ?? [];
+    let low = 0, high = segments.length;
+    while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (segments[mid].endDistanceMeters <= boundedDistance) low = mid + 1;
+        else high = mid;
+    }
+    const current = segments[low];
+    return current ?? segments.at(-1) ?? null;
 }
 
 export function buildRouteFromTrackPoints({
@@ -174,8 +191,8 @@ export function getRouteSampleAtDistance(route, distanceMeters) {
     }
 
     const boundedDistance = Math.max(0, Math.min(distanceMeters, route.totalDistanceMeters));
-    const nextPoint = route.points.find((point) => boundedDistance <= point.distanceMeters) ?? route.points.at(-1);
-    const nextIndex = route.points.indexOf(nextPoint);
+    const nextIndex = Math.min(route.points.length - 1, routePointIndex(route.points, boundedDistance));
+    const nextPoint = route.points[nextIndex];
     const previousPoint = route.points[Math.max(0, nextIndex - 1)] ?? nextPoint;
 
     if (!previousPoint || !nextPoint || previousPoint.distanceMeters === nextPoint.distanceMeters) {

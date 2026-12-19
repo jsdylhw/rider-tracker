@@ -85,8 +85,8 @@ export const suite = {
                 assertEqual(metrics.grade.maxPositivePercent, 4);
                 assertApprox(metrics.speed.averageKph, 36, 0.0001);
                 assertEqual(metrics.load.estimatedTss > 0, true);
-                assertEqual(metrics.energy.mechanicalWorkKj, 0.9);
-                assertEqual(metrics.energy.estimatedCaloriesKcal, 0.9);
+                assertEqual(metrics.energy.mechanicalWorkKj, 1);
+                assertEqual(metrics.energy.estimatedCaloriesKcal, 1);
                 assertEqual(metrics.energy.method, "power");
                 assertEqual(metrics.power.normalizedPowerWatts > 0, true);
             }
@@ -145,7 +145,8 @@ export const suite = {
                 });
 
                 assertEqual(metrics.power.rolling3sWatts, 600);
-                assertEqual(metrics.power.rolling10sWatts, 300);
+                // (0.5 * 100 + 200 + 300 + 3.5 * 600) / 6
+                assertEqual(metrics.power.rolling10sWatts, 442);
             }
         },
         {

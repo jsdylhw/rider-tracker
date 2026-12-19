@@ -226,13 +226,16 @@ function renderRoute(map, layers, route, currentRecord, {
         return;
     }
 
-    const geoPoints = collectRouteMapLatLngs(route);
-    const routeKey = buildRouteGeometryKey(route, geoPoints);
+    if (layers.geometry?.route !== route || !layers.geometry) {
+        const geoPoints = collectRouteMapLatLngs(route);
+        layers.geometry = { route, geoPoints, routeKey: buildRouteGeometryKey(route, geoPoints) };
+    }
+    const { geoPoints, routeKey } = layers.geometry;
     renderAgentSegmentOverlays(map, layers, route?.agentSegmentOverlays);
 
     if (geoPoints.length < 2) {
         layers.routeLine.setLatLngs([]);
-        layers.riddenLine.setLatLngs([]);
+        resetRiddenLine(map, layers);
         layers.currentMarker.setStyle({ opacity: 0, fillOpacity: 0 });
         layers.startMarker.setStyle({ opacity: 0, fillOpacity: 0 });
         layers.endMarker.setStyle({ opacity: 0, fillOpacity: 0 });
@@ -264,15 +267,13 @@ function renderRoute(map, layers, route, currentRecord, {
     }
 
     if (!currentRecord || typeof currentRecord.positionLat !== "number" || typeof currentRecord.positionLong !== "number") {
-        layers.riddenLine.setLatLngs([]);
+        resetRiddenLine(map, layers);
         layers.currentMarker.setStyle({ opacity: 0, fillOpacity: 0 });
         return;
     }
 
     const currentLatLng = [currentRecord.positionLat, currentRecord.positionLong];
-    const riddenPoints = buildRiddenPoints(route, currentRecord.distanceKm * 1000, currentLatLng);
-
-    layers.riddenLine.setLatLngs(riddenPoints);
+    updateRiddenLine(map, layers, route, currentRecord.distanceKm * 1000, currentLatLng);
     layers.riddenLine.bringToFront?.();
     layers.currentMarker.setLatLng(currentLatLng).setStyle({ opacity: 1, fillOpacity: 1 }).bringToFront?.();
     map.panTo(currentLatLng, { animate: true, duration: 0.5 });
@@ -528,20 +529,28 @@ function setOptionalMarker(marker, point) {
     marker.openTooltip?.();
 }
 
-function buildRiddenPoints(route, distanceMeters, currentLatLng) {
-    const points = (route?.points ?? [])
-        .filter((point) => typeof point.latitude === "number" && typeof point.longitude === "number" && point.distanceMeters <= distanceMeters)
-        .map((point) => [point.latitude, point.longitude]);
+function resetRiddenLine(map, layers) {
+    for (const line of layers.ridden?.completed ?? []) map.removeLayer(line);
+    layers.ridden = null;
+    layers.riddenLine.setLatLngs([]);
+}
 
-    if (points.length === 0) {
-        return [currentLatLng];
+// Freeze completed sections so Leaflet only reprojects the short active tail.
+function updateRiddenLine(map, layers, route, meters, current) {
+    if (layers.ridden && (layers.ridden.points !== route.points || meters < layers.ridden.distance)) {
+        resetRiddenLine(map, layers);
     }
-
-    const lastPoint = points.at(-1);
-
-    if (lastPoint[0] !== currentLatLng[0] || lastPoint[1] !== currentLatLng[1]) {
-        points.push(currentLatLng);
+    const track = layers.ridden ??= { points: route.points ?? [], index: 0, tail: [], completed: [] };
+    track.distance = meters;
+    while (track.index < track.points.length && track.points[track.index].distanceMeters <= meters) {
+        const { latitude, longitude } = track.points[track.index++];
+        if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) continue;
+        track.tail.push([latitude, longitude]);
+        if (track.tail.length === 256) {
+            const line = window.L.polyline(track.tail, layers.riddenLine.options).addTo(map);
+            track.completed.push(line);
+            track.tail = [track.tail.at(-1)];
+        }
     }
-
-    return points;
+    layers.riddenLine.setLatLngs([...track.tail, current]);
 }

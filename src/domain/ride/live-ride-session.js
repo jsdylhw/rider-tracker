@@ -1,8 +1,7 @@
 import { getRouteSampleAtDistance, getSegmentAtDistance } from "../route/route-builder.js";
-import { simulateStep } from "../physics/cycling-model.js";
+import { advanceMotion } from "./ride-motion.js";
 import { buildRideMetrics, createEmptyRideMetrics } from "../metrics/ride-metrics.js";
 import { createIncrementalPowerState, advanceIncrementalPowerState, readIncrementalPowerMetrics } from "../metrics/power-metrics.js";
-import { resolveRideGradePercent } from "../route/route-elevation.js";
 
 export function createLiveRideSession({ route, settings, startedAt }) {
     return {
@@ -30,21 +29,13 @@ export function advanceLiveRideSession({
     heartRate,
     cadence,
     workoutTarget = null,
+    motion = null,
     dt = 1
 }) {
     const elapsedSeconds = (summary.metrics?.ride?.elapsedSeconds ?? 0) + dt;
-    const routeSample = getRouteSampleAtDistance(session.route, session.physicsState.distanceMeters);
-    const gradePercent = resolveRideGradePercent(session.route, routeSample);
-    const nextState = simulateStep({
-        ...session.physicsState,
-        power,
-        gradePercent,
-        elapsedSeconds,
-        settings: session.settings,
-        durationSeconds: Math.max(elapsedSeconds, dt),
-        dt
+    const { nextState, routeSample, gradePercent, speedLimitKph } = motion ?? advanceMotion({
+        route: session.route, settings: session.settings, state: session.physicsState, power, dt
     });
-
     const resolvedHeartRate = Number.isFinite(heartRate) ? Math.round(heartRate) : null;
     const progressRatio = session.route.totalDistanceMeters > 0
         ? Math.min(1, nextState.distanceMeters / session.route.totalDistanceMeters)
@@ -71,6 +62,7 @@ export function advanceLiveRideSession({
         elapsedLabel: formatDuration(elapsedSeconds),
         power,
         cadence,
+        speedLimitKph,
         speedKph: nextState.speed * 3.6,
         distanceKm: nextState.distanceMeters / 1000,
         heartRate: resolvedHeartRate,
@@ -134,6 +126,20 @@ function buildSummary(records, settings = {}) {
         })
         : createEmptyRideMetrics();
     return createSummary(metrics, buildSummaryStatsFromRecords(records));
+}
+
+export function rebuildLiveMetrics(session) {
+    let npState = createIncrementalPowerState();
+    let summary = createEmptySummary();
+    let previousRecord = null;
+    for (const record of session.records) {
+        npState = advanceIncrementalPowerState(npState, record);
+        summary = buildIncrementalSummary({
+            previousSummary: summary, previousRecord, record, npState, settings: session.settings
+        });
+        previousRecord = record;
+    }
+    return { ...session, npState, summary };
 }
 
 function buildIncrementalSummary({
@@ -272,26 +278,27 @@ function buildSummaryStatsFromRecords(records = []) {
 
 function updateSummaryStats(previousStats, record, previousRecord) {
     const stats = cloneSummaryStats(previousStats);
+    const seconds = Math.max(0, record.elapsedSeconds - (previousRecord?.elapsedSeconds ?? 0));
     const power = normalizeFiniteNumber(record?.power);
     if (power !== null) {
-        stats.power.sumWatts += power;
-        stats.power.count += 1;
+        stats.power.sumWatts += power * seconds;
+        stats.power.count += seconds;
         stats.power.maxWatts = Math.max(stats.power.maxWatts, power);
         stats.power.averageWatts = Math.round(stats.power.sumWatts / stats.power.count);
     }
 
     const heartRate = normalizeFiniteNumber(record?.heartRate);
     if (heartRate !== null) {
-        stats.heartRate.sumBpm += heartRate;
-        stats.heartRate.count += 1;
+        stats.heartRate.sumBpm += heartRate * seconds;
+        stats.heartRate.count += seconds;
         stats.heartRate.maxBpm = Math.max(stats.heartRate.maxBpm, heartRate);
         stats.heartRate.averageBpm = Math.round(stats.heartRate.sumBpm / stats.heartRate.count);
     }
 
     const cadence = normalizeFiniteNumber(record?.cadence);
     if (cadence !== null) {
-        stats.cadence.sumRpm += cadence;
-        stats.cadence.count += 1;
+        stats.cadence.sumRpm += cadence * seconds;
+        stats.cadence.count += seconds;
         stats.cadence.maxRpm = stats.cadence.maxRpm === null
             ? cadence
             : Math.max(stats.cadence.maxRpm, cadence);
@@ -303,7 +310,7 @@ function updateSummaryStats(previousStats, record, previousRecord) {
         stats.speed.maxKph = Math.max(stats.speed.maxKph, speed);
     }
 
-    updateGradeStats(stats.grade, record);
+    updateGradeStats(stats.grade, record, seconds);
     updateEnergyStats(stats.energy, record, previousRecord);
 
     return stats;
@@ -323,20 +330,20 @@ function cloneSummaryStats(stats = createEmptySummaryStats()) {
     };
 }
 
-function updateGradeStats(gradeStats, record) {
+function updateGradeStats(gradeStats, record, seconds) {
     const grade = normalizeFiniteNumber(record?.gradePercent) ?? 0;
-    gradeStats.sumPercent += grade;
-    gradeStats.count += 1;
+    gradeStats.sumPercent += grade * seconds;
+    gradeStats.count += seconds;
 
     if (grade > 0) {
-        gradeStats.positiveSumPercent += grade;
-        gradeStats.positiveCount += 1;
+        gradeStats.positiveSumPercent += grade * seconds;
+        gradeStats.positiveCount += seconds;
         gradeStats.maxPositivePercent = Math.max(gradeStats.maxPositivePercent, grade);
     }
 
     if (grade < 0) {
-        gradeStats.negativeSumPercent += grade;
-        gradeStats.negativeCount += 1;
+        gradeStats.negativeSumPercent += grade * seconds;
+        gradeStats.negativeCount += seconds;
         gradeStats.maxNegativePercent = Math.min(gradeStats.maxNegativePercent, grade);
     }
 
@@ -353,7 +360,7 @@ function updateGradeStats(gradeStats, record) {
 function updateEnergyStats(energyStats, record, previousRecord) {
     const power = normalizeFiniteNumber(record?.power);
     const elapsed = normalizeFiniteNumber(record?.elapsedSeconds);
-    const previousElapsed = normalizeFiniteNumber(previousRecord?.elapsedSeconds);
+    const previousElapsed = previousRecord ? normalizeFiniteNumber(previousRecord.elapsedSeconds) : 0;
     if (power === null || elapsed === null || previousElapsed === null || elapsed <= previousElapsed) {
         return;
     }

@@ -150,7 +150,10 @@ export async function importActivityFitFile({
     if (name) formData.append("name", name);
     if (sportType) formData.append("sportType", sportType);
 
-    const response = await fetch(`${serverUrl}/api/activities/fit-import`, {
+    // The session endpoint upserts by ride ID. File imports use a content hash,
+    // which changes when the same interrupted ride is resumed and re-encoded.
+    const endpoint = session?.id === `ride-${Date.parse(session?.startedAt)}` ? "fit-beacon" : "fit-import";
+    const response = await fetch(`${serverUrl}/api/activities/${endpoint}`, {
         method: "POST",
         body: formData
     });

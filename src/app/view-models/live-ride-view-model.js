@@ -176,12 +176,9 @@ export function selectRecentChartRecords(records, { windowSeconds = PIP_CHART_WI
 
     const latestElapsed = Number(safeRecords.at(-1)?.elapsedSeconds);
     const windowStart = Number.isFinite(latestElapsed) ? latestElapsed - windowSeconds : null;
-    const windowedRecords = windowStart === null
-        ? safeRecords
-        : safeRecords.filter((record) => {
-            const elapsed = Number(record?.elapsedSeconds);
-            return Number.isFinite(elapsed) && elapsed >= windowStart;
-        });
+    let start = safeRecords.length;
+    while (start > 0 && (windowStart === null || safeRecords[start - 1].elapsedSeconds >= windowStart)) start--;
+    const windowedRecords = safeRecords.slice(start);
     const sourceRecords = windowedRecords.length >= 2 ? windowedRecords : safeRecords;
 
     if (sourceRecords.length <= maxRecords) {

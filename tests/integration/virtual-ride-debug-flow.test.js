@@ -1,3 +1,4 @@
+import { splitCheckpoint, joinCheckpoint } from "../../src/adapters/storage/ride-recovery.js";
 import { createStore } from "../../src/app/store/app-store.js";
 import { createRideService } from "../../src/app/services/ride-service.js";
 import { WORKOUT_MODES } from "../../src/domain/workout/workout-mode.js";
@@ -126,6 +127,76 @@ function createDeviceService(commandCalls) {
 export const suite = {
     name: "virtual-ride-debug-flow",
     tests: [
+        {
+            name: "模拟主线程延迟时按单调时钟推进，长时间挂起不补算",
+            run() {
+                const harness = installWindow({ debugEnabled: true });
+                try {
+                    let now = 0;
+                    window.performance = { now: () => now };
+                    const store = createStore(createState());
+                    const service = createRideService({ store });
+                    service.startVirtualRide();
+                    now = 750;
+                    harness.timerCallbacks.at(-1)();
+                    assertEqual(store.getState().liveRide.summary.metrics.ride.elapsedSeconds, .75);
+                    now += 60000;
+                    harness.timerCallbacks.at(-1)();
+                    assertEqual(store.getState().liveRide.summary.metrics.ride.elapsedSeconds, .75);
+                    service.finalizeRideSync();
+                } finally { harness.restore(); }
+            }
+        },
+        {
+            name: "刷新后恢复同一次模拟骑行，等待手动开始，归档成功才清理快照",
+            async run() {
+                const harness = installWindow({ debugEnabled: true });
+                try {
+                    let snapshot;
+                    const recovery = {
+                        async save(value) {
+                            const { header, route, records } = structuredClone(splitCheckpoint(value));
+                            snapshot = joinCheckpoint(header, [route, records.slice(0, 1), records.slice(1)]);
+                        },
+                        async remove(key) {
+                            if (key === snapshot.session.startedAt) snapshot = null;
+                        }
+                    };
+                    const original = createRideService({ store: createStore(createState()), recovery });
+                    original.startVirtualRide();
+                    harness.timerCallbacks.at(-1)();
+                    harness.timerCallbacks.at(-1)();
+                    original.suspendRide();
+                    const { id, records, physicsState } = snapshot.session;
+                    assertEqual(records.length, 2);
+                    assertEqual(snapshot.session.pendingTrainerCommand, undefined);
+                    assertEqual(snapshot.session.sampledSensors, undefined);
+                    const store = createStore(createState());
+                    let archived;
+                    const service = createRideService({ store, recovery, exportService: {
+                        async archiveSessionAsFitActivity(session) {
+                            archived = session;
+                            return { id: session.id };
+                        }
+                    } });
+                    service.prepareRecovery({ ...snapshot, version: 999 });
+                    assertEqual(store.getState().rideInput.powerSource, "device");
+                    service.prepareRecovery(structuredClone(snapshot));
+                    assertEqual(store.getState().liveRide.isActive, false);
+                    service.startRide();
+                    harness.timerCallbacks.at(-1)();
+                    assertGreaterThan(store.getState().liveRide.session.physicsState.distanceMeters, physicsState.distanceMeters);
+                    service.stopRide();
+                    assertEqual(snapshot.session.id, id);
+                    assertEqual(archived.id, id);
+                    assertEqual(archived.records.length, 3);
+                    await new Promise(resolve => setTimeout(resolve, 0));
+                    assertEqual(snapshot, null);
+                } finally {
+                    harness.restore();
+                }
+            }
+        },
         {
             name: "debug 模式的虚拟功率输入可直接启动实时骑行",
             run() {

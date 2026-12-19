@@ -59,8 +59,8 @@ export const suite = {
                 state = advanceIncrementalPowerState(state, makeRecord(9, 300));
 
                 const metrics = readIncrementalPowerMetrics(state);
-                // All three within 10s of t=9: (100+200+300)/3 = 200
-                assertEqual(metrics.rolling10sWatts, 200);
+                // Intervals of 1, 4 and 4 seconds: (100+800+1200)/9.
+                assertEqual(metrics.rolling10sWatts, 233);
             }
         },
         {

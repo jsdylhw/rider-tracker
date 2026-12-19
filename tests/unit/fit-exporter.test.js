@@ -365,7 +365,8 @@ export const suite = {
                 assertApprox(exportSummary.maxSpeedMps, 40 / 3.6, 0.0001);
                 assertEqual(exportSummary.averageHeartRate, 145);
                 assertEqual(exportSummary.maxHeartRate, 155);
-                assertEqual(exportSummary.averagePower, 220);
+                // 30 s at 180 W and 60 s at 260 W.
+                assertEqual(exportSummary.averagePower, 233);
                 assertEqual(exportSummary.maxPower, 260);
                 assertEqual(exportSummary.grade.averagePercent, 0);
                 assertEqual(exportSummary.grade.averagePositivePercent, 0);

@@ -1,7 +1,6 @@
-import { getForwardRouteSpeedLimitAhead, getRouteSampleAtDistance, getSegmentAtDistance } from "../route/route-builder.js";
-import { simulateStep } from "../physics/cycling-model.js";
+import { getRouteSampleAtDistance, getSegmentAtDistance } from "../route/route-builder.js";
+import { advanceMotion } from "./ride-motion.js";
 import { buildRideMetrics, createEmptyRideMetrics } from "../metrics/ride-metrics.js";
-import { resolveRideGradePercent, supportsGradeSimulation } from "../route/route-elevation.js";
 
 export function simulateRide({ route, settings }) {
     const records = [];
@@ -28,25 +27,10 @@ export function simulateRide({ route, settings }) {
         ascentMeters: 0
     };
     for (let elapsedSeconds = 1; elapsedSeconds <= maxSimulationSeconds; elapsedSeconds += 1) {
-        const routeSample = getRouteSampleAtDistance(route, state.distanceMeters);
-        const gradePercent = resolveRideGradePercent(route, routeSample);
-        const routeSpeedLimit = getForwardRouteSpeedLimitAhead(route, state.distanceMeters, resolveSpeedLookaheadMeters(state.speed));
-        const speedLimitKph = supportsGradeSimulation(route)
-            ? routeSpeedLimit.speedLimitKph
-            : routeSpeedLimit.curveSpeedLimitKph;
-
         const previousState = state;
-        state = simulateStep({
-            ...state,
-            power: settings.power,
-            gradePercent,
-            speedLimitMps: Number.isFinite(speedLimitKph) ? speedLimitKph / 3.6 : null,
-            brakingDecelerationMps2: gradePercent < -2 ? 2.6 : 2.2,
-            elapsedSeconds,
-            settings,
-            durationSeconds: maxSimulationSeconds,
-            dt: 1
-        });
+        const { nextState, gradePercent, speedLimitKph, curveSpeedLimitKph, gradeSpeedLimitKph } =
+            advanceMotion({ route, state, settings, power: settings.power, dt: 1 });
+        state = nextState;
         state = clampStateToRouteFinish({
             previousState,
             nextState: state,
@@ -69,8 +53,8 @@ export function simulateRide({ route, settings }) {
             heartRate: null,
             gradePercent,
             speedLimitKph,
-            curveSpeedLimitKph: routeSpeedLimit.curveSpeedLimitKph,
-            gradeSpeedLimitKph: supportsGradeSimulation(route) ? routeSpeedLimit.gradeSpeedLimitKph : null,
+            curveSpeedLimitKph,
+            gradeSpeedLimitKph,
             elevationMeters,
             ascentMeters: state.ascentMeters,
             segmentName: getSegmentAtDistance(route, state.distanceMeters)?.name ?? "终点后",
@@ -99,16 +83,6 @@ export function simulateRide({ route, settings }) {
         records,
         summary: createSummary(metrics)
     };
-}
-
-function resolveSpeedLookaheadMeters(speedMps) {
-    const reactionBufferMeters = 25;
-    const brakingDecelerationMps2 = 2.2;
-    const brakingDistanceMeters = Number.isFinite(speedMps)
-        ? (speedMps * speedMps) / (2 * brakingDecelerationMps2)
-        : 0;
-
-    return Math.min(180, Math.max(80, brakingDistanceMeters + reactionBufferMeters));
 }
 
 function createSummary(metrics) {

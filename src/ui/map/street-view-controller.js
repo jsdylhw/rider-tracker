@@ -1,5 +1,9 @@
+import { routePointIndex, getRouteSampleAtDistance } from "../../domain/route/route-builder.js";
 import { loadGoogleMapsApi } from "../../adapters/maps/google-maps-loader.js";
 
+const NATIVE_CACHE_LIMIT = 128;
+const NATIVE_REQUEST_TIMEOUT_MS = 3000;
+const GPS_TIMEOUT_MS = 6000;
 const GPS_LOOKUP_INTERVAL_MS = 1000;
 const GPS_LOOKUP_DISTANCE_METERS = 18;
 const GPS_CATCH_UP_DISTANCE_METERS = 28;
@@ -77,6 +81,8 @@ export function createStreetViewController({ container1, container2, mode = STRE
     let lastNativePanoSwitchTime = -Infinity;
     let lastNativePanoSwitchDistanceMeters = -Infinity;
     let gpsLookupGeneration = 0;
+    let gpsPending = false;
+    let destroyed = false;
     let panoLoad = null;
     let cancelReadyWait = null;
     let povAnimationFrame = null;
@@ -84,7 +90,7 @@ export function createStreetViewController({ container1, container2, mode = STRE
     bindUserInteractionPause(container1);
 
     function update(target) {
-        if (!isStreetViewTarget(target)) return { navigation: "waiting" };
+        if (destroyed || !isStreetViewTarget(target)) return { navigation: "waiting" };
         latestTarget = target;
 
         if (Date.now() < pauseAutoUntil) {
@@ -98,6 +104,21 @@ export function createStreetViewController({ container1, container2, mode = STRE
         const route = target.route;
         const currentDistanceMeters = target.distanceMeters;
         const hasRouteContext = hasRoute(route) && Number.isFinite(currentDistanceMeters);
+        if (gpsPending && Date.now() - lastGpsLookupTime < GPS_TIMEOUT_MS) {
+            return { navigation: "pano-waiting" };
+        }
+        if (gpsPending) {
+            gpsPending = false;
+            gpsLookupGeneration++;
+        }
+        const activePosition = readLatLng(panorama.getPosition?.());
+        if (hasRouteContext
+            && shouldGpsCatchUp(activePosition, target, Date.now())) {
+            lastCatchUpTime = Date.now();
+            lookupGpsPanorama(target, "gps-catch-up");
+            return { navigation: "gps-catch-up" };
+        }
+
         const forwardLink = hasRouteContext
             ? findRouteAlignedNativeLink(target.heading)
             : null;
@@ -109,14 +130,6 @@ export function createStreetViewController({ container1, container2, mode = STRE
             const nativeMove = moveToNativeLinkWhenRouteCatchesUp(forwardLink, target);
             if (nativeMove) return nativeMove;
             return { navigation: "pano-waiting" };
-        }
-
-        const activePosition = readLatLng(panorama.getPosition?.());
-        if (hasRouteContext
-            && shouldGpsCatchUp(activePosition, target, Date.now())) {
-            lastCatchUpTime = Date.now();
-            lookupGpsPanorama(target, "gps-catch-up");
-            return { navigation: "gps-catch-up" };
         }
 
         if (shouldLookupGps(target, Date.now())) {
@@ -158,7 +171,16 @@ export function createStreetViewController({ container1, container2, mode = STRE
         if (!link) return null;
 
         const cached = nativeLinkCache.get(link.pano);
-        if (cached?.position) return { ...link, position: cached.position };
+        if (cached?.position) {
+            nativeLinkCache.delete(link.pano);
+            nativeLinkCache.set(link.pano, cached);
+            return { ...link, position: cached.position };
+        }
+        if (cached?.pending && Date.now() - cached.startedAt >= NATIVE_REQUEST_TIMEOUT_MS) {
+            nativeLinkCache.delete(link.pano);
+            return null;
+        }
+        if (cached?.retryAt > Date.now()) return null;
         if (!cached?.pending) {
             preloadNativePano(link.pano, routeHeading, previousNativePanoId, getNativeLookaheadHopCount(latestTarget?.speedKph));
         }
@@ -169,10 +191,13 @@ export function createStreetViewController({ container1, container2, mode = STRE
         const existing = nativeLinkCache.get(panoId);
         if (existing?.pending || existing?.position) return;
 
-        nativeLinkCache.set(panoId, { pending: true });
+        const request = { pending: true, startedAt: Date.now() };
+        if (nativeLinkCache.size >= NATIVE_CACHE_LIMIT) nativeLinkCache.delete(nativeLinkCache.keys().next().value);
+        nativeLinkCache.set(panoId, request);
         requestPanorama({ pano: panoId }, (data, status) => {
+            if (destroyed || nativeLinkCache.get(panoId) !== request) return;
             if (status !== window.google.maps.StreetViewStatus.OK || !data?.location?.latLng) {
-                nativeLinkCache.delete(panoId);
+                nativeLinkCache.set(panoId, { retryAt: Date.now() + NATIVE_REQUEST_TIMEOUT_MS });
                 return;
             }
             const entry = {
@@ -191,7 +216,7 @@ export function createStreetViewController({ container1, container2, mode = STRE
     }
 
     function moveToNativeLinkWhenRouteCatchesUp(link, target) {
-        const targetDistanceMeters = getRouteDistanceAtPosition(target.route, link.position);
+        const targetDistanceMeters = getRouteDistanceAtPosition(target.route, link.position, target.distanceMeters);
         if (!Number.isFinite(targetDistanceMeters)
             || targetDistanceMeters > target.distanceMeters + NATIVE_PANO_ROUTE_LEAD_METERS) {
             trace("native-wait", "等待模拟位置追上前方 pano", {
@@ -225,6 +250,7 @@ export function createStreetViewController({ container1, container2, mode = STRE
         lastNativePanoSwitchTime = now;
         lastNativePanoSwitchDistanceMeters = target.distanceMeters;
         gpsLookupGeneration += 1;
+        gpsPending = false;
         beginPanoLoad(link.pano, "native-link", getNativeLinkPovTarget(link, target));
         const checkPanoReady = waitForPanoReady(link.pano);
         panorama.setPano(link.pano);
@@ -237,6 +263,7 @@ export function createStreetViewController({ container1, container2, mode = STRE
     }
 
     function lookupGpsPanorama(target, reason) {
+        gpsPending = true;
         const lookupGeneration = ++gpsLookupGeneration;
         const startedAt = Date.now();
         lastGpsLookupDistance = target.distanceMeters;
@@ -247,10 +274,12 @@ export function createStreetViewController({ container1, container2, mode = STRE
             location: new window.google.maps.LatLng(target.latitude, target.longitude),
             radius: 50
         }, (data, status) => {
-            if (lookupGeneration !== gpsLookupGeneration) {
+            if (destroyed || lookupGeneration !== gpsLookupGeneration) {
                 trace("gps-stale", "忽略已过期的 GPS 查找结果", { reason });
                 return;
             }
+            gpsPending = false;
+            if (Date.now() < pauseAutoUntil) return;
             if (status !== window.google.maps.StreetViewStatus.OK || !data?.location?.pano) {
                 trace("gps-failed", `GPS 查找失败: ${status}`, { reason, durationMs: Date.now() - startedAt });
                 return;
@@ -395,7 +424,7 @@ export function createStreetViewController({ container1, container2, mode = STRE
         cancelPovAnimation();
         listeners.forEach((listener) => googleEvent.removeListener(listener));
         cleanupFns.forEach((cleanup) => cleanup());
-        nativeLinkCache.clear();
+        destroyed = true;
         nativeLinkCache.clear();
     }
 
@@ -426,19 +455,8 @@ export function buildStreetViewTargetFromRoute(route, currentRecord) {
 }
 
 function getRouteStateAtDistance(route, distanceMeters) {
-    const points = route?.points ?? [];
-    if (!points.length) return null;
-    if (distanceMeters <= 0) return toRouteState(points[0]);
-    if (distanceMeters >= route.totalDistanceMeters) return toRouteState(points.at(-1));
-    const upperIndex = points.findIndex((point) => point.distanceMeters >= distanceMeters);
-    const upper = points[Math.max(1, upperIndex)];
-    const lower = points[Math.max(0, upperIndex - 1)];
-    const ratio = (distanceMeters - lower.distanceMeters) / Math.max(1, upper.distanceMeters - lower.distanceMeters);
-    return {
-        latitude: lower.latitude + (upper.latitude - lower.latitude) * ratio,
-        longitude: lower.longitude + (upper.longitude - lower.longitude) * ratio,
-        gradePercent: (lower.gradePercent ?? 0) + ((upper.gradePercent ?? 0) - (lower.gradePercent ?? 0)) * ratio
-    };
+    if (!route?.points?.length) return null;
+    return toRouteState(getRouteSampleAtDistance(route, distanceMeters));
 }
 
 export function chooseRouteAlignedLink(links, routeHeading, currentPanoId = "", excludedPanoIds = []) {
@@ -450,12 +468,15 @@ export function chooseRouteAlignedLink(links, routeHeading, currentPanoId = "", 
         .sort((left, right) => left.headingDelta - right.headingDelta)[0] ?? null;
 }
 
-export function getRouteDistanceAtPosition(route, position) {
+export function getRouteDistanceAtPosition(route, position, progress = null) {
     const target = readLatLng(position);
     const points = route?.points ?? [];
     if (!target || !points.length) return null;
     let best = { distanceSquared: Number.POSITIVE_INFINITY, routeDistanceMeters: null };
-    for (let index = 1; index < points.length; index += 1) {
+    const local = Number.isFinite(progress);
+    const from = local ? Math.max(1, routePointIndex(points, progress - 60)) : 1;
+    const to = local ? Math.min(points.length - 1, routePointIndex(points, progress + 100)) : points.length - 1;
+    for (let index = from; index <= to; index += 1) {
         const start = toLocalMeters(points[index - 1], target);
         const end = toLocalMeters(points[index], target);
         const dx = end.x - start.x;
@@ -463,14 +484,12 @@ export function getRouteDistanceAtPosition(route, position) {
         const ratio = Math.max(0, Math.min(1, -(start.x * dx + start.y * dy) / Math.max(1e-9, dx * dx + dy * dy)));
         const x = start.x + dx * ratio;
         const y = start.y + dy * ratio;
-        const distanceSquared = x * x + y * y;
-        if (distanceSquared < best.distanceSquared) {
-            best = {
-                distanceSquared,
-                routeDistanceMeters: points[index - 1].distanceMeters
-                    + (points[index].distanceMeters - points[index - 1].distanceMeters) * ratio
-            };
-        }
+        const distance = points[index - 1].distanceMeters
+            + (points[index].distanceMeters - points[index - 1].distanceMeters) * ratio;
+        const offset = local ? distance - progress : 0;
+        if (local && (offset < -60 || offset > 100 || x * x + y * y > 35 ** 2)) continue;
+        const distanceSquared = x * x + y * y + (offset * .1) ** 2;
+        if (distanceSquared < best.distanceSquared) best = { distanceSquared, routeDistanceMeters: distance };
     }
     return best.routeDistanceMeters;
 }
@@ -503,6 +522,7 @@ function createStableStreetViewController({ container1, container2, onTrace } = 
     let hasActivePanorama = false;
     let latestTarget = null;
     let pendingPano = null;
+    let lookaheadMs = STABLE_PANO_UPDATE_INTERVAL_MS;
     let statusListener = null;
     let readySettleTimeoutId = null;
     let lookupTimeoutId = null;
@@ -519,7 +539,7 @@ function createStableStreetViewController({ container1, container2, onTrace } = 
         if (!isStreetViewTarget(target) || panoramas.length === 0) return { navigation: "waiting" };
         latestTarget = target;
         if (Date.now() < pauseAutoUntil) return { navigation: "user-paused" };
-        if (pendingPano && shouldDiscardStablePano(target, pendingPano)) {
+        if (hasActivePanorama && pendingPano?.ready && shouldDiscardStablePano(target, pendingPano)) {
             const stalePano = pendingPano;
             clearPendingReady();
             pendingPano = null;
@@ -533,7 +553,7 @@ function createStableStreetViewController({ container1, container2, onTrace } = 
         }
         if (pendingPano) return { navigation: pendingPano.ready ? "stable-waiting" : "pano-loading" };
 
-        const requestedTarget = buildStableLookaheadTarget(target, hasActivePanorama);
+        const requestedTarget = buildStableLookaheadTarget(target, hasActivePanorama, lookaheadMs);
         const nextIndex = hasActivePanorama && panoramas.length > 1 ? (activeIndex + 1) % panoramas.length : activeIndex;
         const nextPanorama = panoramas[nextIndex];
         const startedAt = Date.now();
@@ -548,7 +568,7 @@ function createStableStreetViewController({ container1, container2, onTrace } = 
         trace("stable-pano-request", "稳定展示请求下一张 pano", {
             currentDistanceMeters: Math.round(target.distanceMeters),
             targetDistanceMeters: Math.round(requestedTarget.distanceMeters),
-            lookaheadMs: hasActivePanorama ? STABLE_PANO_UPDATE_INTERVAL_MS : 0
+            lookaheadMs: hasActivePanorama ? lookaheadMs : 0
         });
         lookupTimeoutId = window.setTimeout(() => {
             if (!pendingPano || pendingPano.startedAt !== startedAt) return;
@@ -571,6 +591,15 @@ function createStableStreetViewController({ container1, container2, onTrace } = 
                 return;
             }
             const panoId = data.location.pano;
+            const position = data.location.latLng;
+            if (position && hasRoute(requestedTarget.route)) {
+                const distance = getRouteDistanceAtPosition(requestedTarget.route, position, requestedTarget.distanceMeters);
+                if (!Number.isFinite(distance)) {
+                    pendingPano = null;
+                    return;
+                }
+                pending.routeDistanceMeters = distance;
+            }
             const activePanorama = panoramas[activeIndex];
             if (hasActivePanorama && panoId === activePanorama.getPano?.()) {
                 activePanorama.setPov(toProgrammaticPov(requestedTarget));
@@ -588,6 +617,8 @@ function createStableStreetViewController({ container1, container2, onTrace } = 
                 readySettleTimeoutId = window.setTimeout(() => {
                     readySettleTimeoutId = null;
                     if (!pendingPano || pendingPano.startedAt !== startedAt) return;
+                    const latency = Date.now() - startedAt;
+                    lookaheadMs = Math.max(1500, Math.min(6000, .7 * lookaheadMs + .3 * (latency + 750)));
                     pendingPano.ready = true;
                     pendingPano.panoId = panoId;
                     trace("stable-pano-ready", "稳定展示后台 pano 已就绪", {
@@ -595,7 +626,8 @@ function createStableStreetViewController({ container1, container2, onTrace } = 
                         durationMs: Date.now() - startedAt,
                         renderSettleMs: STABLE_PANO_RENDER_SETTLE_MS
                     });
-                    if (latestTarget && shouldAutoSwitchStablePano(latestTarget, pendingPano, { pauseAutoUntil })) {
+                    if (latestTarget && (!hasActivePanorama || !shouldDiscardStablePano(latestTarget, pendingPano))
+                        && shouldAutoSwitchStablePano(latestTarget, pendingPano, { pauseAutoUntil })) {
                         showStablePano();
                     }
                 }, STABLE_PANO_RENDER_SETTLE_MS);
@@ -647,6 +679,7 @@ function createStableStreetViewController({ container1, container2, onTrace } = 
     }
 
     function destroy() {
+        pendingPano = null;
         clearPendingReady();
         cleanupFns.forEach((cleanup) => cleanup());
     }
@@ -691,12 +724,12 @@ function createStableStreetViewController({ container1, container2, onTrace } = 
     return { update, invalidateSize, destroy };
 }
 
-function buildStableLookaheadTarget(target, shouldLookAhead) {
+function buildStableLookaheadTarget(target, shouldLookAhead, lookaheadMs) {
     if (!shouldLookAhead || !hasRoute(target.route)) return target;
     const speedMetersPerSecond = Math.max(0, Number(target.speedKph) || 0) / 3.6;
     const futureDistanceMeters = Math.min(
         target.route.totalDistanceMeters,
-        target.distanceMeters + speedMetersPerSecond * (STABLE_PANO_UPDATE_INTERVAL_MS / 1000)
+        target.distanceMeters + speedMetersPerSecond * (lookaheadMs / 1000)
     );
     const state = getRouteStateAtDistance(target.route, futureDistanceMeters);
     const nextState = getRouteStateAtDistance(target.route, futureDistanceMeters + 5);

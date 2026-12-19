@@ -1,3 +1,4 @@
+import { suite as rideTimingSuite } from "./unit/ride-timing.test.js";
 import { suite as rideHintSuite } from "./unit/ride-hint.test.js";
 import { suite as liveMetricPreferencesSuite } from "./unit/live-metric-preferences.test.js";
 import { suite as pythonRuntimeSuite } from "./unit/python-runtime.test.js";
@@ -100,6 +101,7 @@ const suites = [
     gpxSuite,
     gpxExporterSuite,
     physicsSuite,
+    rideTimingSuite,
     initialStateSuite,
     appStoreSuite,
     mainViewRenderingSuite,

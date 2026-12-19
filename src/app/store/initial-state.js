@@ -123,6 +123,7 @@ function normalizeSelection(selection, fallbackSelection) {
 function createInitialLiveRideState() {
     return {
         isActive: false,
+        recoveryStartedAt: null,
         dashboardOpen: false,
         session: null,
         records: [],

@@ -9,6 +9,9 @@ import { ensureLeaflet } from "../ui/map/leaflet-loader.js";
 import { createUserService } from "./services/user-service.js";
 import { createRouteService } from "./services/route-service.js";
 import { createRideService } from "./services/ride-service.js";
+import { createRideRecoveryStore } from "../adapters/storage/ride-recovery.js";
+import { isRideCheckpoint } from "../domain/ride/ride-recovery.js";
+import { showRideRecovery } from "../ui/ride-recovery.js";
 import { createDeviceService } from "./services/device-service.js";
 import { createExportService } from "./services/export-service.js";
 import { createGoogleMapsConfigService } from "./services/google-maps-config-service.js";
@@ -40,7 +43,8 @@ const userService = createUserService({ store });
 const routeService = createRouteService({ store, googleMapsConfig });
 const deviceService = createDeviceService({ store });
 const exportService = createExportService({ store });
-const rideService = createRideService({ store, deviceService, exportService, routeService });
+const recovery = createRideRecoveryStore();
+const rideService = createRideService({ store, deviceService, exportService, routeService, recovery });
 const uiService = createUiService({ store });
 const workoutService = createWorkoutService({ store, deviceService });
 const agentFloatingWindow = createAgentFloatingWindow({
@@ -153,19 +157,37 @@ const mainView = createMainView({
     }
 });
 
-// 4. 注册页面关闭时的清理逻辑（同步收尾 + 尝试 sendBeacon 发送 FIT）
+// 4. 页面隐藏时尽早写入快照，关闭时释放设备。
+document.addEventListener("visibilitychange", () => {
+    if (document.hidden) rideService.checkpoint();
+});
 window.addEventListener("beforeunload", () => {
     mainView.destroy();
     stopAgentVisibilitySync();
     stopAgentCapabilityChecks();
     agentFloatingWindow.destroy();
     if (store.getState().liveRide.isActive) {
-        rideService.finalizeRideSync({ sendBeacon: true });
+        rideService.suspendRide();
     }
 });
 
 // 5. 启动初始化流程
 userService.loadUserProfile();
+recovery.latest().then(async snapshot => {
+    if (!isRideCheckpoint(snapshot) || store.getState().liveRide.isActive) return;
+    const key = snapshot.session.startedAt;
+    if (!await recovery.claim(key)) return;
+    try {
+        if (store.getState().liveRide.isActive) return;
+        const choice = await showRideRecovery(snapshot);
+        if (choice === "resume") rideService.prepareRecovery(snapshot);
+        if (choice === "discard") await recovery.remove(key);
+    } finally {
+        if (!store.getState().liveRide.recoveryStartedAt) recovery.release(key);
+    }
+}).catch(() => {
+    store.setState(state => ({ ...state, statusText: "无法读取或清除本机骑行快照。" }));
+});
 
 function inferInitialUiMode() {
     const hasHomeView = Boolean(document.getElementById("view-home"));

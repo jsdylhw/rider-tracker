@@ -1,9 +1,11 @@
+import { createMotionRunner } from "../realtime/motion-runner.js";
 import {
+    rebuildLiveMetrics,
     buildRideActivitySession,
     createLiveRideSession
 } from "../../domain/ride/live-ride-session.js";
 import { simulateRide } from "../../domain/ride/simulator.js";
-import { buildEffectiveSensorSnapshot } from "../realtime/sensor-sampling.js";
+import { buildEffectiveSensorSnapshot, SENSOR_STALE_THRESHOLD_MS } from "../realtime/sensor-sampling.js";
 import {
     sanitizeCustomWorkoutTarget
 } from "../../domain/workout/custom-workout-target.js";
@@ -25,6 +27,7 @@ import { loadFitSdk } from "../../adapters/fit/fit-sdk-loader.js";
 import { buildRoute, isRouteReadyForRide } from "../../domain/route/route-builder.js";
 import { deriveRideReadiness, formatReadinessMessages } from "../../domain/ride/ride-readiness.js";
 import { shouldAutoSaveRouteOnRideStart } from "../../domain/route/route-persistence-policy.js";
+import { createRideCheckpoint, isRideCheckpoint } from "../../domain/ride/ride-recovery.js";
 
 const DEFAULT_LIVE_RIDE_PHYSICS_TICK_MS = 250;
 const ADAPTIVE_PHYSICS_TICK_BUCKETS_MS = [200, 250, 500, 1000];
@@ -33,14 +36,61 @@ const STREET_VIEW_DEBUG_POWER_WATTS = 180;
 const STREET_VIEW_DEBUG_CADENCE_RPM = 85;
 const DEFAULT_ACTIVITY_NAME = "Rider Tracker Virtual Ride";
 
-export function createRideService({ store, deviceService, exportService, routeService = null }) {
+export function createRideService({ store, deviceService, exportService, routeService = null, recovery = null }) {
+    let motionRunner, lastTickMs;
     let liveRideTimerId = null;
     let liveRideTickIntervalMs = DEFAULT_LIVE_RIDE_PHYSICS_TICK_MS;
     let isStartingRide = false;
+    let pendingRide = null;
+    let lastCheckpoint = null;
+    let storageFailed = false;
+
+    function reportStorageFailure() {
+        if (storageFailed) return;
+        storageFailed = true;
+        store.setState(state => ({ ...state, statusText: "无法更新本机骑行快照，请在离开页面前结束并保存骑行。" }));
+    }
+
+    function checkpoint() {
+        if (!recovery) return;
+        const snapshot = createRideCheckpoint(store.getState());
+        if (!snapshot) return;
+        void recovery.save(snapshot).then(() => {
+            lastCheckpoint = snapshot.session.startedAt;
+            storageFailed = false;
+        }).catch(reportStorageFailure);
+    }
+
+    function prepareRecovery(snapshot) {
+        if (!isRideCheckpoint(snapshot) || store.getState().liveRide.isActive || isStartingRide) return;
+        pendingRide = snapshot.version === 1 ? rebuildLiveMetrics(snapshot.session) : snapshot.session;
+        lastCheckpoint = pendingRide.startedAt;
+        store.setState(state => ({
+            ...state,
+            uiMode: "live",
+            route: pendingRide.route,
+            liveRide: { ...state.liveRide, recoveryStartedAt: pendingRide.startedAt },
+            workout: { ...state.workout, ...snapshot.workout,
+                modeTransition: { status: "ready", from: null, to: snapshot.workout.mode, error: null } },
+            rideInput: { ...snapshot.rideInput,
+                powerSource: isStreetViewDebugEnabled() ? snapshot.rideInput.powerSource : "device" },
+            statusText: "已找回骑行进度。请确认设备和训练模式，进入骑行界面后点击“继续骑行”。"
+        }));
+    }
+
+    function suspendRide() {
+        checkpoint();
+        const startedAt = store.getState().liveRide.session?.startedAt;
+        finalizeRideSync({ sendBeacon: !startedAt || startedAt !== lastCheckpoint });
+    }
 
     function startRide() {
         const state = store.getState();
         if (state.liveRide.isActive || isStartingRide) return;
+        if (pendingRide && pendingRide.route !== state.route) {
+            store.setState(s => ({ ...s, statusText: "恢复期间路线已改变，请刷新页面重新选择恢复或放弃进度。" }));
+            return;
+        }
         const readiness = deriveRideReadiness({
             route: state.route,
             workout: state.workout,
@@ -58,7 +108,7 @@ export function createRideService({ store, deviceService, exportService, routeSe
         }
 
         const routeAtRequest = state.route;
-        if (shouldAutoSaveRouteOnRideStart(routeAtRequest)
+        if (!pendingRide && shouldAutoSaveRouteOnRideStart(routeAtRequest)
             && !routeAtRequest?.savedRouteId
             && typeof routeService?.ensureRouteSavedForRide === "function") {
             isStartingRide = true;
@@ -92,7 +142,7 @@ export function createRideService({ store, deviceService, exportService, routeSe
         let state = store.getState();
         if (state.liveRide.isActive) return;
         let effectiveRoute = route;
-        if (isRouteReadyForRide(effectiveRoute)) {
+        if (!pendingRide && isRouteReadyForRide(effectiveRoute)) {
             routeService?.ensureExplorationRouteAhead?.({ distanceMeters: 0 });
             if (effectiveRoute?.source === "osm-exploration") {
                 effectiveRoute = store.getState().route;
@@ -124,13 +174,16 @@ export function createRideService({ store, deviceService, exportService, routeSe
             rideInput: state.rideInput,
             streetViewDebugEnabled
         });
-        const baseSession = createLiveRideSession({
+        const baseSession = pendingRide ?? createLiveRideSession({
             route: effectiveRoute,
             settings: state.settings,
             startedAt
         });
 
-        baseSession.exportMetadata = buildRideExportMetadata(state.exportMetadata, effectiveRoute);
+        baseSession.id ??= `ride-${Date.parse(startedAt)}`;
+        baseSession.exportMetadata ??= buildRideExportMetadata(state.exportMetadata, effectiveRoute);
+        if (!pendingRide) void recovery?.claim?.(startedAt).catch(reportStorageFailure);
+        pendingRide = null;
 
         const hasRoute = isRouteReadyForRide(effectiveRoute);
         const rideStatusMeta = streetViewDebugEnabled && sampledSensors.powerSourceType === "street-view-debug"
@@ -161,6 +214,7 @@ export function createRideService({ store, deviceService, exportService, routeSe
             liveRide: {
                 ...currentState.liveRide,
                 isActive: true,
+                recoveryStartedAt: null,
                 dashboardOpen: true,
                 session: initialRideState.session,
                 records: initialRideState.records,
@@ -176,6 +230,8 @@ export function createRideService({ store, deviceService, exportService, routeSe
         }));
         deviceService?.setTrainerAutoReconnectEnabled?.(true);
 
+        motionRunner = createMotionRunner();
+        lastTickMs = window.performance?.now();
         restartLiveRideLoop(resolveAdaptivePhysicsTickMs(sampledSensors));
 
         // 非阻塞预热 FIT SDK，提升页面关闭时 beacon 发送成功率
@@ -188,6 +244,7 @@ export function createRideService({ store, deviceService, exportService, routeSe
             return;
         }
 
+        checkpoint();
         const completedSession = finalizeRideSync();
 
         if (completedSession) {
@@ -208,6 +265,8 @@ export function createRideService({ store, deviceService, exportService, routeSe
                     if (!activity?.id) {
                         throw new Error("未能保存本地活动");
                     }
+                    void recovery?.remove(completedRideId).catch(reportStorageFailure)
+                        .finally(() => recovery.release?.(completedRideId));
                     const nextActivity = {
                         ...(activity ?? {}),
                         rawSession: completedSession,
@@ -229,6 +288,7 @@ export function createRideService({ store, deviceService, exportService, routeSe
                     });
                 })
                 .catch((error) => {
+                    recovery?.release?.(completedRideId);
                     console.warn("[RideService] 保存骑后报告失败:", error);
                     store.setState((currentState) => currentState.selectedActivity?.pendingRideId === completedRideId
                         ? {
@@ -382,18 +442,36 @@ export function createRideService({ store, deviceService, exportService, routeSe
         });
         state = store.getState();
 
-        const currentTickIntervalMs = liveRideTickIntervalMs;
+        if (!motionRunner || motionRunner.busy) return;
+        const tickMs = window.performance?.now();
+        const elapsedMs = tickMs === undefined ? liveRideTickIntervalMs : tickMs - lastTickMs;
+        lastTickMs = tickMs;
+        // A suspended page has no trustworthy sensor timeline to replay.
+        if (elapsedMs <= 0 || elapsedMs > SENSOR_STALE_THRESHOLD_MS) return;
+        const dt = elapsedMs / 1000;
         const sampledSensors = resolveStartRideSensorSnapshot({
             sampling: state.ble.sampling,
             settings: state.settings,
             rideInput: state.rideInput,
             streetViewDebugEnabled: isStreetViewDebugEnabled()
         });
+        const { session } = state.liveRide;
+        motionRunner.run(session.route, {
+            state: session.physicsState, settings: session.settings, power: sampledSensors.power ?? 0, dt
+        }, motion => {
+            const current = store.getState();
+            if (!current.liveRide.isActive || current.liveRide.session?.startedAt !== session.startedAt) return;
+            applyMotion(current, sampledSensors, dt, current.liveRide.session.route === session.route ? motion : null);
+        });
+    }
+
+    function applyMotion(state, sampledSensors, dt, motion) {
+        const currentTickIntervalMs = liveRideTickIntervalMs;
         const nextTickIntervalMs = resolveAdaptivePhysicsTickMs(sampledSensors);
         const rideState = buildNextRideSessionState({
             state,
             sampledSensors,
-            dt: currentTickIntervalMs / 1000
+            dt, motion
         });
 
         const now = Date.now();
@@ -488,7 +566,7 @@ export function createRideService({ store, deviceService, exportService, routeSe
             }
         } else if (!rideState.session.pendingTrainerCommand) {
             // 每隔约 5 秒打一次常规日志，防止刷屏
-            if (shouldEmitRideLog({
+            if (crossedFiveSecondBoundary({
                 previousElapsedSeconds: state.liveRide.summary?.metrics?.ride?.elapsedSeconds ?? 0,
                 nextElapsedSeconds: rideState.summary.metrics.ride.elapsedSeconds
             })) {
@@ -525,6 +603,11 @@ export function createRideService({ store, deviceService, exportService, routeSe
                 statusMeta: rideState.session.statusMeta
             }
         }));
+
+        if (rideState.records.length === 1 || crossedFiveSecondBoundary({
+            previousElapsedSeconds: state.liveRide.summary?.metrics?.ride?.elapsedSeconds,
+            nextElapsedSeconds: rideState.summary.metrics.ride.elapsedSeconds
+        })) checkpoint();
 
         if (nextTickIntervalMs !== currentTickIntervalMs) {
             restartLiveRideLoop(nextTickIntervalMs);
@@ -599,6 +682,9 @@ export function createRideService({ store, deviceService, exportService, routeSe
     }
 
     return {
+        checkpoint,
+        prepareRecovery,
+        suspendRide,
         startRide,
         stopRide,
         finalizeRideSync,
@@ -619,6 +705,8 @@ export function createRideService({ store, deviceService, exportService, routeSe
     }
 
     function stopLiveRideLoop() {
+        motionRunner?.close();
+        motionRunner = null;
         if (liveRideTimerId !== null) {
             clearInterval(liveRideTimerId);
         }
@@ -932,7 +1020,7 @@ async function dispatchTrainerCommand({
     }
 }
 
-function shouldEmitRideLog({ previousElapsedSeconds, nextElapsedSeconds }) {
+function crossedFiveSecondBoundary({ previousElapsedSeconds, nextElapsedSeconds }) {
     const previousBucket = Math.floor((Number(previousElapsedSeconds) || 0) / 5);
     const nextBucket = Math.floor((Number(nextElapsedSeconds) || 0) / 5);
     return nextBucket > previousBucket;

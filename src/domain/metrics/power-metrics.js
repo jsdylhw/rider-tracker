@@ -28,112 +28,38 @@ export function summarizePowerMetrics({
         };
     }
 
-    const recordsWithPower = records.map((record) => ({
-        elapsedSeconds: normalizeFiniteNumber(record?.elapsedSeconds),
-        power: normalizeFiniteNumber(record?.power) ?? 0
+    let state = createIncrementalPowerState();
+    let joules = 0, elapsed = 0, maxWatts = 0;
+    const extra = new Map(normalizedWindows.filter(n => n !== 3 && n !== 10)
+        .map(n => [n, { samples: [], head: 0, ringSum: 0 }]));
+    for (const record of records) {
+        const power = normalizeFiniteNumber(record.power) ?? 0;
+        maxWatts = Math.max(maxWatts, power);
+        const end = normalizeFiniteNumber(record.elapsedSeconds) ?? elapsed + 1;
+        if (end <= elapsed) continue;
+        joules += power * (end - elapsed);
+        elapsed = end;
+        state = advanceIncrementalPowerState(state, { elapsedSeconds: elapsed, power });
+        for (const [seconds, window] of extra) {
+            extra.set(seconds, advanceSampleWindow(window, elapsed, power, seconds));
+        }
+    }
+    const metrics = readIncrementalPowerMetrics(state);
+    const windows = Object.fromEntries(normalizedWindows.map(seconds => {
+        const key = seconds + "s";
+        return [key, metrics.windows[key] ?? Math.round(windowAverage(extra.get(seconds)))];
     }));
-
-    const powerValues = recordsWithPower.map((record) => record.power);
-    const windowAverages = calculateWindowAverages(recordsWithPower, normalizedWindows);
-
     return {
-        averageWatts: roundAverage(powerValues),
-        maxWatts: powerValues.length ? Math.max(...powerValues) : 0,
-        rolling3sWatts: windowAverages.get(3) ?? 0,
-        rolling10sWatts: windowAverages.get(10) ?? 0,
-        windows: Object.fromEntries(normalizedWindows.map((windowSeconds) => [`${windowSeconds}s`, windowAverages.get(windowSeconds) ?? 0])),
-        normalizedPowerWatts: calculateNormalizedPower(recordsWithPower)
+        averageWatts: elapsed ? Math.round(joules / elapsed) : 0,
+        maxWatts, windows,
+        rolling3sWatts: windows["3s"] ?? 0,
+        rolling10sWatts: windows["10s"] ?? 0,
+        normalizedPowerWatts: metrics.normalizedPowerWatts
     };
-}
-
-function calculateWindowAverages(records, windowSecondsList) {
-    const stateByWindow = new Map(
-        windowSecondsList.map((windowSeconds) => [windowSeconds, {
-            sum: 0,
-            startIndex: 0,
-            average: 0
-        }])
-    );
-
-    records.forEach((record, index) => {
-        for (const windowSeconds of windowSecondsList) {
-            const state = stateByWindow.get(windowSeconds);
-            state.sum += record.power;
-
-            while (
-                state.startIndex <= index
-                && shouldAdvanceWindowStart(records[state.startIndex], record, windowSeconds)
-            ) {
-                state.sum -= records[state.startIndex].power;
-                state.startIndex += 1;
-            }
-
-            const sampleCount = index - state.startIndex + 1;
-            state.average = sampleCount > 0 ? Math.round(state.sum / sampleCount) : 0;
-        }
-    });
-
-    return new Map(
-        [...stateByWindow.entries()].map(([windowSeconds, state]) => [windowSeconds, state.average])
-    );
-}
-
-function calculateNormalizedPower(records) {
-    if (!records.length) {
-        return 0;
-    }
-
-    const windowSeconds = 30;
-    let startIndex = 0;
-    let rollingSum = 0;
-    let fourthPowerSum = 0;
-    let sampleCount = 0;
-
-    records.forEach((record, index) => {
-        rollingSum += record.power;
-
-        while (
-            startIndex <= index
-            && shouldAdvanceWindowStart(records[startIndex], record, windowSeconds)
-        ) {
-            rollingSum -= records[startIndex].power;
-            startIndex += 1;
-        }
-
-        const windowSampleCount = index - startIndex + 1;
-        const rollingAverage = windowSampleCount > 0 ? rollingSum / windowSampleCount : 0;
-
-        if (rollingAverage > 0) {
-            fourthPowerSum += rollingAverage ** 4;
-            sampleCount += 1;
-        }
-    });
-
-    if (sampleCount === 0) {
-        return 0;
-    }
-
-    return Math.round((fourthPowerSum / sampleCount) ** 0.25);
-}
-
-function shouldAdvanceWindowStart(startRecord, currentRecord, windowSeconds) {
-    if (!Number.isFinite(startRecord?.elapsedSeconds) || !Number.isFinite(currentRecord?.elapsedSeconds)) {
-        return false;
-    }
-
-    return startRecord.elapsedSeconds <= currentRecord.elapsedSeconds - windowSeconds;
 }
 
 function normalizeFiniteNumber(value) {
     return Number.isFinite(value) ? value : null;
-}
-
-function roundAverage(values) {
-    if (!values.length) {
-        return 0;
-    }
-
-    return Math.round(values.reduce((sum, value) => sum + value, 0) / values.length);
 }
 
 /* ---- Incremental power metrics ---- */
@@ -151,13 +77,14 @@ export function advanceIncrementalPowerState(powerState, record) {
     const power = normalizeFiniteNumber(record?.power) ?? 0;
     if (elapsed === null) return powerState;
 
+    const seconds = elapsed - (powerState.np.samples.at(-1)?.elapsed ?? 0);
+    if (seconds <= 0) return powerState;
     const nextWindow30s = advanceSampleWindow(powerState.np, elapsed, power, 30);
     const rolling30sAvg = windowAverage(nextWindow30s);
-    const hasPower = rolling30sAvg > 0;
     const nextNp = {
         ...nextWindow30s,
-        f4total: powerState.np.f4total + (hasPower ? rolling30sAvg ** 4 : 0),
-        sampleCount: powerState.np.sampleCount + (hasPower ? 1 : 0)
+        f4total: powerState.np.f4total + seconds * rolling30sAvg ** 4,
+        sampleCount: powerState.np.sampleCount + seconds
     };
 
     const next3s = advanceSampleWindow(powerState.rolling3s, elapsed, power, 3);
@@ -183,28 +110,33 @@ export function readIncrementalPowerMetrics(powerState) {
     };
 }
 
+// Live records describe the interval ending at elapsed. Clip the oldest
+// interval at the left window edge instead of dropping an entire sample.
 function advanceSampleWindow(state, elapsed, power, windowSeconds) {
-    const entry = { elapsed, power };
-    const samples = state.samples ?? [];
-    samples.push(entry);
-
-    let head = state.head ?? 0;
-    let nextSum = state.ringSum + power;
-
-    while (head < samples.length && samples[head].elapsed <= elapsed - windowSeconds) {
-        nextSum -= samples[head].power;
-        head += 1;
+    const samples = state.samples;
+    const start = samples.at(-1)?.elapsed ?? 0;
+    samples.push({ start, elapsed, power });
+    let head = state.head;
+    let ringSum = state.ringSum + power * (elapsed - start);
+    const cutoff = elapsed - windowSeconds;
+    while (samples[head].elapsed <= cutoff) {
+        const oldest = samples[head++];
+        ringSum -= oldest.power * (oldest.elapsed - oldest.start);
     }
-
-    if (head > 1024 && head > samples.length / 2) {
+    const first = samples[head];
+    if (first.start < cutoff) {
+        ringSum -= first.power * (cutoff - first.start);
+        first.start = cutoff;
+    }
+    if (head > 128 && head > samples.length / 2) {
         samples.splice(0, head);
         head = 0;
     }
-
-    return { samples, head, ringSum: nextSum };
+    return { samples, head, ringSum };
 }
 
 function windowAverage(state) {
-    const count = Math.max(0, (state.samples?.length ?? 0) - (state.head ?? 0));
-    return count > 0 ? state.ringSum / count : 0;
+    const first = state.samples[state.head];
+    if (!first) return 0;
+    return state.ringSum / (state.samples.at(-1).elapsed - first.start);
 }

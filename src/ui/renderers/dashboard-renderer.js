@@ -363,6 +363,7 @@ export function createDashboardRenderer({
         }
         renderRideDeviceStatusDialog(state);
         if (elements.startRideDashboardBtn) {
+            elements.startRideDashboardBtn.textContent = state.liveRide?.recoveryStartedAt ? "继续骑行" : "开始骑行";
             elements.startRideDashboardBtn.disabled = !ride.canStart || ride.isActive;
         }
         if (elements.rideDashboard) {

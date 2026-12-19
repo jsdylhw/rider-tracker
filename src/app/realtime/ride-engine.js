@@ -13,6 +13,7 @@ import { formatDuration, formatNumber } from "../../shared/format.js";
 export function buildNextRideSessionState({
     state,
     sampledSensors,
+    motion = null,
     dt = 1
 }) {
     const currentSession = state.liveRide.session;
@@ -43,6 +44,7 @@ export function buildNextRideSessionState({
         heartRate: sampledSensors.heartRate,
         cadence: sampledSensors.cadence,
         workoutTarget: resolvedWorkoutTarget,
+        motion,
         dt
     });
     nextSession.ergElapsedSeconds = nextErgElapsedSeconds;

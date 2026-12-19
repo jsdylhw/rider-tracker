@@ -231,12 +231,12 @@ function calculateEnergyMetrics(records) {
     }
 
     let joules = 0;
-    for (let index = 1; index < records.length; index += 1) {
+    for (let index = 0; index < records.length; index += 1) {
         const previous = records[index - 1];
         const current = records[index];
         const power = normalizeFiniteNumber(current?.power);
         const elapsed = normalizeFiniteNumber(current?.elapsedSeconds);
-        const previousElapsed = normalizeFiniteNumber(previous?.elapsedSeconds);
+        const previousElapsed = index === 0 ? 0 : normalizeFiniteNumber(previous?.elapsedSeconds);
         if (power === null || elapsed === null || previousElapsed === null || elapsed <= previousElapsed) {
             continue;
         }
