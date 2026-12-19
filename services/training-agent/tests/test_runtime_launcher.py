@@ -53,27 +53,24 @@ def test_npm_entry_reports_python_exit_without_misdiagnosing_runtime_errors(tmp_
         assert 'Microsoft Store' in result.stderr
 
 
-@pytest.mark.parametrize('values,environment', [
-    ({}, {}),
-    ({}, {'RIDER_DATA_ROOT': 'relative-data'}),
-    ({'rider': {'data_root': 'runtime', 'port': 9000, 'open_browser': False},
-      'agent': {'base_url': 'https://example.test/api'}, 'google': {'api_key': 'test-key'},
-      'web_api_token': 'test-token'}, {'NO_PROXY': 'localhost'}),
-    ({'rider': {'database_path': 'custom.db', 'strava_scopes': 'extra'},
-      'training_agent': {'host': '127.0.0.2', 'port': 9001}},
-     {'PERSONAL_FIT_AGENT_URL': 'http://127.0.0.3:9002', 'PORT': '9999'}),
-])
-def test_config_matches_legacy_node_mapping(tmp_path, values, environment):
-    if not shutil.which('node'):
-        pytest.skip('Node only needed for migration parity checks')
+def test_runtime_paths_and_overrides(tmp_path):
+    values = {'rider': {'data_root': 'runtime', 'port': 9000, 'open_browser': False,
+                        'strava_scopes': 'extra,read'},
+              'agent': {'base_url': 'https://example.test/api'}, 'google': {'api_key': 'test-key'},
+              'training_agent': {'host': '127.0.0.2', 'port': 9001}}
     config_path = tmp_path / 'config.yaml'
-    payload = {'root': str(tmp_path), 'config': {'configPath': str(config_path), 'values': values}, 'env': environment}
-    code = "import {buildRuntimeEnv} from './scripts/local-config.js'; let s=''; for await (const c of process.stdin) s+=c; const p=JSON.parse(s); process.stdout.write(JSON.stringify(buildRuntimeEnv(p.root,p.config,p.env)));"
-    legacy = subprocess.run(['node', '--input-type=module', '-e', code], input=json.dumps(payload),
-                            capture_output=True, text=True, cwd=ROOT, check=True)
-    assert build_runtime_environment(tmp_path, config_path, values, environment) == json.loads(legacy.stdout)
-    if environment.get('RIDER_DATA_ROOT') == 'relative-data':
-        assert json.loads(legacy.stdout)['RIDER_TRACKER_DB_PATH'] == str(tmp_path / 'relative-data/rider-tracker.db')
+    env = build_runtime_environment(tmp_path, config_path, values, {
+        'RIDER_DATA_ROOT': 'relative-data', 'PORT': '9999', 'NO_PROXY': 'localhost',
+        'PERSONAL_FIT_AGENT_URL': 'http://127.0.0.3:9002'})
+    data = tmp_path / 'relative-data'
+    assert env['RIDER_TRACKER_DB_PATH'] == env['TRAINING_AGENT_DB_PATH'] == str(data / 'rider-tracker.db')
+    assert env['FIT_FILE_DIR'] == str(data / 'files/fit')
+    assert env['TRAINING_AGENT_CONFIG_PATH'] == str(config_path)
+    assert 'PERSONAL_FIT_AGENT_HOST' not in env and 'PERSONAL_FIT_AGENT_PORT' not in env
+    assert env['PORT'] == '9999' and env['RIDER_OPEN_BROWSER'] == 'false'
+    assert env['NO_PROXY'] == env['no_proxy'] == 'localhost,example.test'
+    assert env['STRAVA_SCOPES'] == 'read,read_all,activity:read_all,activity:write,extra'
+    assert env['GOOGLE_MAPS_API_KEY'] == 'test-key'
 
 
 def test_dotenv_and_environment_precedence(tmp_path):
@@ -121,7 +118,7 @@ def test_python_launcher_serves_and_stops_without_node(tmp_path, stop_process, r
             pytest.skip('Node is required for the npm convenience entry')
         scripts = json.loads((ROOT / 'package.json').read_text())['scripts']
         assert scripts['start'] == 'node scripts/start-python.js'
-        assert 'scripts/start-local.js' in scripts['start:legacy']
+        assert 'start:legacy' not in scripts
         env.update(PYTHON_EXECUTABLE=sys.executable, HOST='127.0.0.1', PORT=str(port))
         command = ['node', str(ROOT / 'scripts/start-python.js')]
     if parent_eof:
@@ -208,5 +205,13 @@ def test_python_launcher_serves_and_stops_without_node(tmp_path, stop_process, r
         process.stderr.close()
     assert process.returncode == 0
     assert all(not Path(f'/proc/{pid}').exists() for pid in owned_pids)
-    with socket.socket() as sock:
-        assert sock.connect_ex(('127.0.0.1', port)) != 0
+    # Windows venv launchers can exit shortly before the OS releases the
+    # underlying interpreter's listening socket. A persistent listener must fail.
+    deadline = time.monotonic() + (3 if sys.platform == 'win32' else 0)
+    while True:
+        with socket.socket() as sock:
+            sock.settimeout(.5)
+            if sock.connect_ex(('127.0.0.1', port)) != 0:
+                break
+        assert time.monotonic() < deadline, f'Web is still listening on port {port}'
+        time.sleep(.05)

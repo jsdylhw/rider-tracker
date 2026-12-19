@@ -55,7 +55,7 @@ PYTHONPATH=services/training-agent python -m pytest -q services/training-agent/t
 
 - Python 共享 Agent/runtime、Provider 或跨模块契约变化：`npm run test:agent`（实际运行整个 Python 测试目录，不仅路线 Agent）。
 - JS 页面/领域变化：`npm test`。
-- BFF/API/存储接线变化：`npm run test:integration`；降级路径变化加 `npm run test:degraded`。
+- Web/API/存储接线变化：`npm run test:integration`；降级路径变化加 `npm run test:degraded`。
 - Python 变化：`python -m compileall -q services/training-agent`；所有改动：`git diff --check`。
 - 仅去重测试：先确认被删用例的独有断言有接收位置，再运行受影响测试及必要相邻层，不要求重跑真实地图。
 

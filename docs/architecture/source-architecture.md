@@ -88,7 +88,7 @@ UI 可以把用户输入交给应用服务，也可以展示 Domain 或 view-mod
 
 ### 其他目录
 
-- `src/server`：迁移期 Node Browser API、同源安全、上传/OAuth 边缘能力和 Python 代理；不再拥有数据库。
+- `services/training-agent/app/browser.py` 提供同源 HTTP 和静态资源。
 - `src/shared`：没有 Rider 特定业务语义的通用格式化和辅助函数。
 - `services/training-agent`：内嵌 Python Training Agent，不属于 `src/domain`；负责 Skill、FIT
   历史分析、路线规划和外部活动工作流。
@@ -127,7 +127,7 @@ Python Agent 通过 HTTP 返回结构化计划，JavaScript Domain 对它进行�
 | --- | --- |
 | 是否是纯计算、合法性判断或状态转换？ | `src/domain` |
 | 是否在组织多个步骤完成一个用户操作？ | `src/app/services` |
-| 是否调用 HTTP、Google、蓝牙、数据库、存储或 TTS？ | `src/adapters` 或 `src/server` |
+| 是否调用 HTTP、Google、蓝牙、存储或 TTS？ | `src/adapters` |
 | 是否操作 DOM、响应点击或渲染内容？ | `src/ui` |
 | 是否只是没有业务含义的格式化或通用辅助函数？ | `src/shared` |
 | 是否属于活动分析、Skill 或 Python Agent 工具？ | `services/training-agent` |

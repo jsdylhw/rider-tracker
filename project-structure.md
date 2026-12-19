@@ -12,14 +12,14 @@
 - JSON / FIT 导出、FIT 本地导入、Strava 上传
 - 本地活动历史：sqlite 保存活动摘要，FIT 文件保存在 `data/files/fit/`
 
-当前采用 **单页面 + 本地 Node 服务 + 分层模块化**：
+当前采用 **JavaScript 单页面 + Python Web 后端**：
 
 - 页面入口：`index.html`
 - 前端应用编排：`src/app`
 - 领域逻辑：`src/domain`
 - 外部适配：`src/adapters`
 - UI 与渲染：`src/ui`
-- 本地服务与持久化：`src/server`
+- 本地服务与持久化：`services/training-agent`
 - 公共工具：`src/shared`
 
 ---
@@ -31,8 +31,7 @@
   - 样式入口文件，只负责 `@import` 各模块化样式
 - `src/styles/`
   - 页面布局、表单动作、活动历史、沉浸街景、Dashboard、响应式等样式模块
-- `src/server/index.js`
-  - 本地 Node/Express 服务入口，默认端口 `8787`
+- `scripts/start-rider.py` 启动 Python Web、私有 Agent 和 Worker，默认端口 8787。
 - `data/`
   - 本地运行数据目录
   - `rider-tracker.db`：sqlite 活动历史数据库
@@ -45,7 +44,7 @@
 - `project-structure.md`
   - 当前文件，项目结构说明
 - `package.json` / `package-lock.json`
-  - Node 服务、测试脚本与依赖（包含 `@garmin/fitsdk`）
+  - 前端依赖、测试和 Python 启动包装
 - `tests/`
   - 单元/集成测试、测试夹具、测试运行器
 - `demos/`
@@ -161,27 +160,9 @@
 
 ---
 
-## `src/server`
-本地 Node/Express 服务层，负责活动历史、FIT 文件、Strava 授权与上传。
+## `services/training-agent`
 
-- `index.js`
-  - Express 启动入口，挂载静态资源、活动路由、Strava 路由
-- `activity-store.js`
-  - sqlite 活动历史存储
-  - 设计方向：数据库保存活动摘要与 `fit_file_path`，FIT 文件作为明细事实源
-- `routes/activity-routes.js`
-  - 活动列表、详情、改名、删除、FIT 导入、FIT 文件保存接口
-  - 详情接口会在有 `fitFilePath` 时从 FIT 文件解析 records
-- `routes/strava-routes.js`
-  - Strava 授权、连接状态、FIT 上传接口
-- `config-store.js` / `token-store.js`
-  - 本地 Strava 配置与 token 存储
-- `strava-client.js`
-  - Strava API 客户端封装
-- `pages/`
-  - Strava 登录配置页与 OAuth 回调结果页
-- `shared/http-utils.js`
-  - HTTP 参数、文件名、文本规范化工具
+Python Web 在 `app/browser.py` 提供静态资源和同源 API。业务编排在 `services/`，数据库访问在 `storage/repositories/`，外部服务在 `integrations/`。
 
 ---
 
@@ -276,7 +257,7 @@
 `tests/` 当前包含：
 
 - `unit/`
-  - domain、adapter、renderer、service、server store 单元测试
+  - domain、adapter、renderer、service 单元测试
 - `integration/`
   - 实时流程、GPX 样本、街景 UI、回归测试
 - `gpx/`

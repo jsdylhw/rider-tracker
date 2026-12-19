@@ -9,32 +9,16 @@ export const suite = {
     name: "server-architecture",
     tests: [
         {
-            name: "keeps production Node server free of direct SQLite ownership",
+            name: "npm starts Python Web without a JavaScript HTTP server",
             run() {
-                const productionFiles = [
-                    ...javascriptFiles(path.join(PROJECT_ROOT, "src", "server")),
-                    path.join(PROJECT_ROOT, "scripts", "database-preflight.js")
-                ];
-                const offenders = productionFiles
-                    .filter((file) => fs.readFileSync(file, "utf8").includes("node:sqlite"));
-                assertEqual(offenders.length, 0);
-            }
-        },
-        {
-            name: "keeps legacy athlete profile migration out of the Node server",
-            run() {
-                const source = fs.readFileSync(path.join(PROJECT_ROOT, "src", "server", "index.js"), "utf8");
-                assertEqual(source.includes("user-profile.json"), false);
-                assertEqual(source.includes("readUserProfile"), false);
+                const manifest = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, "package.json"), "utf8"));
+                assertEqual(manifest.scripts.start, "node scripts/start-python.js");
+                assertEqual(manifest.scripts["start:legacy"], undefined);
+                const wrapper = fs.readFileSync(path.join(PROJECT_ROOT, "scripts/start-python.js"), "utf8");
+                assertEqual(wrapper.includes("scripts/start-rider.py"), true);
+                assertEqual(wrapper.includes("node:http"), false);
+                assertEqual(wrapper.includes("node:sqlite"), false);
             }
         }
     ]
 };
-
-function javascriptFiles(root) {
-    return fs.readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
-        const target = path.join(root, entry.name);
-        if (entry.isDirectory()) return javascriptFiles(target);
-        return entry.isFile() && entry.name.endsWith(".js") ? [target] : [];
-    });
-}

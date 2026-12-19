@@ -37,7 +37,7 @@ npm start
 cp config.yaml.example config.yaml
 ```
 
-编辑根目录 `config.yaml` 并填入所需凭据：`agent` 用于对话和分析；Garmin 配置仅在同步时需要；Strava 配置用于活动发布和国内热门路段；高德与 Google 配置用于路线规划。`web_api_token` 用于保护 Rider Node 到 Python Backend 的内部 API。`config.yaml` 不会提交到 Git。
+编辑根目录 `config.yaml` 并填入所需凭据：`agent` 用于对话和分析；Garmin 配置仅在同步时需要；Strava 配置用于活动发布和国内热门路段；高德与 Google 配置用于路线规划。`web_api_token` 用于保护 Python API。`config.yaml` 不会提交到 Git。
 
 启动对话：
 
@@ -58,13 +58,7 @@ npm run agent:cli -- chat
 从夫子庙出发骑完整环陵路线
 ```
 
-只启动 Python Backend 进行诊断：
-
-```bash
-npm run start:agent
-```
-
-该端口只提供 Rider 内部 API，不提供产品页面。日常使用请运行 `npm start` 并访问 Rider Node 页面。
+在仓库根目录运行 `python scripts/start-rider.py` 或 `npm start`，访问同一 Python Web 页面。
 
 也可直接分析一个本地文件：
 

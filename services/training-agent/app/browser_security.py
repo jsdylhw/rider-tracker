@@ -57,7 +57,6 @@ def _allowed_hosts(config: dict[str, Any]) -> set[str]:
     for value in (
         rider.get("host"),
         os.environ.get("HOST"),
-        os.environ.get("PERSONAL_FIT_AGENT_HOST"),
     ):
         normalized = str(value or "").strip().strip("[]").lower()
         if normalized and normalized not in {"0.0.0.0", "::", "*"}:
@@ -74,22 +73,11 @@ def _allowed_origins(
     allowed_hosts: set[str],
 ) -> set[str]:
     rider = config.get("rider") if isinstance(config.get("rider"), dict) else {}
-    ports = {
-        str(value)
-        for value in (
-            rider.get("port"),
-            os.environ.get("PORT"),
-            os.environ.get("PERSONAL_FIT_AGENT_PORT"),
-            8787,
-            8000,
-        )
-        if value not in (None, "")
-    }
+    port = os.environ.get("PORT") or rider.get("port") or 8787
     origins = {
         f"http://{_url_host(host)}:{port}"
         for host in allowed_hosts
         if host != "testserver"
-        for port in ports
     }
     for value in (rider.get("app_base_url"), os.environ.get("APP_BASE_URL")):
         parsed = _url(value)

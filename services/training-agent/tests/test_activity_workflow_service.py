@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from operations.activity.workflow_executor import execute_activity_run
 from operations.activity.workflow_factory import TASK_UPLOAD_STRAVA, create_activity_run_from_activities
 from operations.activity.workflow_service import (
@@ -319,16 +321,16 @@ def test_selected_workflow_uploads_old_activity_and_recent_scope_can_choose_new(
         activities.append(row)
     uploaded = []
     monkeypatch.setattr("operations.activity.workflow_handlers._has_existing_report", lambda _: True)
-    monkeypatch.setattr("operations.activity.workflow_handlers.upload_activity", lambda path, **kw: uploaded.append(str(path)) or {"status": "completed", "outcome": "uploaded", "strava_activity_id": "test"})
+    monkeypatch.setattr("operations.activity.workflow_handlers.upload_activity", lambda path, **kw: uploaded.append(Path(path)) or {"status": "completed", "outcome": "uploaded", "strava_activity_id": "test"})
     context = AgentContext(session_id="selected-upload", selected_activities=[activities[0]])
     # Also protect old model calls which used limit=1 for 'this activity'.
     result = run_activity_workflow({"limit": 1, "goals": ["upload_strava"]}, context)
     assert result["status"] == "completed"
-    assert uploaded == [str(tmp_path / "old.fit")]
+    assert uploaded == [tmp_path / "old.fit"]
     assert context.current_activity_key == "old"
     result = run_activity_workflow({"scope": "recent", "limit": 1, "goals": ["upload_strava"]}, context)
     assert result["status"] == "completed"
-    assert uploaded[-1] == str(tmp_path / "new.fit")
+    assert uploaded[-1] == tmp_path / "new.fit"
     assert context.current_activity_key == "new"
 
 

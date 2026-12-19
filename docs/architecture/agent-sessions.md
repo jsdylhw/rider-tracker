@@ -9,7 +9,7 @@ Python SQLite 同时保存模型上下文、公开对话记录和请求去重缓
 - 数据库版本 13：原 `chat_sessions` 保存上下文和请求缓存；新增 `chat_session_views` 保存分类、标题、时间和完整公开轮次。
 - 公开响应为 `agent_session.v1` / `agent_session_list.v1`，不公开原始模型消息、工具结果或活动文件路径。
 - Python：`GET/POST /api/chat-sessions`，`GET/DELETE /api/chat-sessions/{session_id}`。
-- Browser/BFF：对应 `/api/agent/sessions`。会话管理使用已有 API 鉴权，不依赖模型或地图配置。
+- Browser API：对应 `/api/agent/sessions`。会话管理使用已有 API 鉴权，不依赖模型或地图配置。
 - `kind=chat|route_plan` 分开列出两个入口的会话。标题使用首条用户消息。请求重放不重复添加聊天记录。
 - 内存 TTL 不再删除持久会话；公开记录不跟随最近 100 次请求去重缓存一起淘汰。
 - 旧会话按可用请求缓存/文本上下文恢复，明确提示旧记录可能不完整；不会宣称找回已经丢失的历史。
@@ -28,7 +28,7 @@ Python SQLite 同时保存模型上下文、公开对话记录和请求去重缓
 ## 验证基准
 
 会话专项覆盖：重启恢复、TTL 后恢复、超过去重缓存长度的公开记录、重复请求不重复显示、删除后拒绝迟到写入、
-处理中删除冲突、API 鉴权、Browser/BFF CRUD、恢复失败禁用发送、新建后上下文隔离、路线会话切换后不误改旧草稿。
+处理中删除冲突、API 鉴权、Browser API CRUD、恢复失败禁用发送、新建后上下文隔离、路线会话切换后不误改旧草稿。
 
 使用隔离临时数据库和确定性 API 替身测试持久化与 UI 边界；这些验证不代表真实模型或地图质量验收。
 

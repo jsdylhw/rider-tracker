@@ -48,7 +48,8 @@ if __name__ == "__main__":
         import uvicorn
         from app.api import _require_api_access
         from app import api
-        api.load_config = lambda: {"web_api_token": "fixture-token"}
-        app = FastAPI()
+        api.load_config = lambda: {}
+        app = FastAPI(middleware=list(api.app.user_middleware))
+        app.get("/healthz")(lambda: {"ok": True})
         app.include_router(create_job_router(_require_api_access, types={**JOB_TYPES, "test": JobType(TestInput, "retry", 3)}))
         uvicorn.run(app, host="127.0.0.1", port=int(sys.argv[2]), log_level="error")

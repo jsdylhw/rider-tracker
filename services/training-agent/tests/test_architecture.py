@@ -77,69 +77,13 @@ def test_production_code_does_not_depend_on_demo() -> None:
     assert _import_edges_with_prefix(directories, prefix="demos") == set()
 
 
-def test_browser_http_surface_matches_migration_contract() -> None:
-    """Keep browser-facing methods and URLs stable while ownership moves to Python."""
-    contract_path = REPOSITORY_ROOT / "tests" / "contracts" / "rider-browser-http-api.v1.json"
-    contract = json.loads(contract_path.read_text(encoding="utf-8"))
-    expected = {(route["method"], route["path"]) for route in contract["routes"]}
-    actual: set[tuple[str, str]] = set()
-    route_files = [
-        REPOSITORY_ROOT / "src" / "server" / "index.js",
-        *(REPOSITORY_ROOT / "src" / "server" / "routes").glob("*.js"),
-    ]
-    route_pattern = re.compile(
-        r"\b(?:app|router)\.(get|post|put|patch|delete)\(\s*[\"']([^\"']+)",
-    )
-    for path in route_files:
-        for method, route_path in route_pattern.findall(path.read_text(encoding="utf-8")):
-            normalized_path = re.sub(r":([A-Za-z_][A-Za-z0-9_]*)", r"{\1}", route_path)
-            actual.add((method.upper(), normalized_path))
-    assert actual == expected
-
-
-def test_python_phase_7a_implements_the_same_browser_contract_subset() -> None:
-    """Move edge ownership without inventing a second set of browser URLs."""
-    contract_path = REPOSITORY_ROOT / "tests" / "contracts" / "rider-browser-http-api.v1.json"
-    contract = json.loads(contract_path.read_text(encoding="utf-8"))
-    browser_surface = {(route["method"], route["path"]) for route in contract["routes"]}
-    phase_7a = {
-        ("GET", "/healthz"),
-        ("GET", "/api/runtime-config/maps"),
-        ("GET", "/api/user-profile"),
-        ("PUT", "/api/user-profile"),
-    }
-    assert phase_7a <= browser_surface
-
-    source = (ROOT / "app" / "api.py").read_text(encoding="utf-8")
-    route_pattern = re.compile(
-        r"@app\.(get|post|put|patch|delete)\(\s*[\"']([^\"']+)",
-    )
-    python_surface = {(method.upper(), path) for method, path in route_pattern.findall(source)}
-    assert phase_7a <= python_surface
-
-
-def test_node_server_does_not_own_database_schema_ddl() -> None:
-    """Python migrations are the only production owner of SQLite structure."""
-    violations: list[str] = []
-    for path in (REPOSITORY_ROOT / "src" / "server").rglob("*.js"):
-        text = path.read_text(encoding="utf-8")
-        if re.search(r"\b(?:CREATE|ALTER|DROP)\s+(?:TABLE|INDEX)\b", text, re.IGNORECASE):
-            violations.append(str(path.relative_to(REPOSITORY_ROOT)))
-    assert violations == []
-
-
-def test_node_production_startup_does_not_open_sqlite() -> None:
-    """Database readiness and migrations belong to the Python backend."""
-    paths = [
-        *(REPOSITORY_ROOT / "src" / "server").rglob("*.js"),
-        REPOSITORY_ROOT / "scripts" / "database-preflight.js",
-    ]
-    violations = [
-        str(path.relative_to(REPOSITORY_ROOT))
-        for path in paths
-        if "node:sqlite" in path.read_text(encoding="utf-8")
-    ]
-    assert violations == []
+def test_javascript_has_no_backend_or_database_owner() -> None:
+    """The HTTP surface is exercised on the actual app in test_browser_contracts."""
+    assert not (REPOSITORY_ROOT / "src/server/index.js").exists()
+    manifest = json.loads((REPOSITORY_ROOT / "package.json").read_text(encoding="utf-8"))
+    assert not {"express", "cors", "multer"} & manifest["dependencies"].keys()
+    for path in [*(REPOSITORY_ROOT / "src").rglob("*.js"), REPOSITORY_ROOT / "scripts/start-python.js"]:
+        assert "node:sqlite" not in path.read_text(encoding="utf-8"), path
 
 
 def _imports_with_prefix(directories: list[str], *, forbidden: tuple[str, ...]) -> list[str]:

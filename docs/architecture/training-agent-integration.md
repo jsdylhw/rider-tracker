@@ -21,9 +21,10 @@ Browser -> Python Web :8787 -> SQLite / files / services
 具体执行边界与恢复约束见 ADR 的阶段 6B-1 至 6B-4 实施记录。
 
 Python Web 提供同一套 Rider 静态页面和 Browser API；私有 Agent 进程不提供另一个产品页面。
-旧 Node BFF 仅由 `npm run start:legacy` 启动，作为兼容回退，不是默认入口。
 
 这一边界可以避免慢速模型或地图请求阻塞实时骑行控制，也允许 Python 分析代码继续使用现有库。
+
+训练指导（`coach-training`）取得活动汇总或负荷证据后，主 Agent 关闭工具调用，再结合用户约束和对话历史生成建议。需要用户澄清时直接返回问题。
 
 ## 浏览器入口
 
@@ -90,21 +91,18 @@ Strava 等地图和业务服务不加入该列表，继续使用操作系统现�
 
 `services/training-agent/` 从 Personal FIT Agent 的固定提交导入。运行时数据、FIT、日志、SQLite、地图数据和 Token 不属于迁移内容。后续同步原仓改动时应使用明确提交，不要直接复制脏工作区。
 
-根目录 `config.yaml` 是 Rider 与 Training Agent 的唯一人工配置入口，模板为 `config.yaml.example`。启动器将同一份 YAML 映射为 Node 环境变量，同时通过 `TRAINING_AGENT_CONFIG_PATH` 交给 Python。环境变量只用于临时覆盖，不再维护第二份 Agent 配置。
+根目录 `config.yaml` 是 Rider 与 Training Agent 的唯一人工配置入口，模板为 `config.yaml.example`。Python 启动器和管理命令共用 `app/runtime_config.py` 的配置映射。环境变量只用于临时覆盖，不再维护第二份 Agent 配置。
 
 ## 本地数据
 
 Rider 与 Training Agent 现在共用根目录下的 SQLite 数据库，默认路径为
-`data/rider-tracker.db`。启动时 Node 只调用 Python 的 `database-tool.py ensure`；Python 检查
-schema，数据库不存在或版本不匹配时才初始化或备份后迁移，已就绪时不会重复迁移。也可以使用
-`npm run db:migrate` 显式执行带备份的迁移。Python 解释器完全不可用时，Rider 基础页面仍可启动，
-数据库能力明确降级；Python 存在但检查失败时则停止完整启动。Node 不打开 SQLite，也不持有 schema
-版本或表结构规则。
+`data/rider-tracker.db`。Python 启动器调用 `database-tool.py ensure` 检查 schema，
+需要升级时先备份再迁移。预检失败时停止启动。也可以使用 `npm run db:migrate` 显式执行带备份的迁移。
 
 - `activities` 保存活动身份、摘要和原始 FIT 路径。
 - `activity_facts`、`activity_reports` 保存 Agent 生成的确定性特征和报告。
 - `activity_artifacts` 保存可重建的详情曲线/地图序列，避免每次打开活动都重新解码 FIT。
-- `athlete_profiles` 是 FTP、体重、最大/静息心率和骑行模拟参数的唯一事实源；Rider 设置页通过 Node 代理访问 Python，不再直接保存这些字段到 `user-profile.json`。数据库尚无档案时，Python 可一次性兼容导入统一配置、旧 Agent 档案或 Rider 根目录旧文件，导入后始终以数据库为准。
+- `athlete_profiles` 是 FTP、体重、最大/静息心率和骑行模拟参数的唯一事实源；Rider 设置页直接访问 Python Web，不再直接保存这些字段到 `user-profile.json`。数据库尚无档案时，Python 可一次性兼容导入统一配置、旧 Agent 档案或 Rider 根目录旧文件，导入后始终以数据库为准。
 - `route_plans`、`route_plan_revisions` 保存 Agent 路线草稿及修改历史。
 - `saved_routes` 保存 Rider 已确认的路线资产；`route_progress` 单独保存未完成进度。
 - `activities.saved_route_id` 及路线起止里程把完成活动关联到实际骑行路线。
@@ -112,7 +110,7 @@ schema，数据库不存在或版本不匹配时才初始化或备份后迁移�
 - 原始 FIT 文件统一保存在根目录 `data/files/fit/`，数据库只保存相对路径或必要的绝对路径。
 
 Strava 也由 Python 单独持有外部副作用：凭据来自 `config.yaml`，OAuth Token 默认保存在
-`data/credentials/strava-tokens.json`，Token 刷新、活动上传和状态查询都通过 Node 代理进入 Training Agent。
+`data/credentials/strava-tokens.json`，Token 刷新、活动上传和状态查询都由 Python 后端处理。
 旧 Node Token 文件的 `default` 包装格式会在首次读取时兼容，后续写入统一的单用户格式。
 
 FIT 历史解析也只有一个生产入口：`services/activity/fit_loader.py` 从数据库读取统一运动员档案并显式注入纯 FIT parser。JavaScript 继续负责实时记录、导出与页面适配，不再作为历史 FIT 指标的权威来源。
@@ -124,7 +122,7 @@ FIT 历史解析也只有一个生产入口：`services/activity/fit_loader.py` 
 
 1. `npm test`：Rider 的确定性逻辑和 UI 单元测试。
 2. `npm run test:agent`：Python Agent 全量测试。
-3. `npm run test:integration`：使用临时端口和临时 Rider 数据库启动两个真实进程，验证健康检查和代理链路。
+3. `npm run test:integration`：使用临时端口和临时 Rider 数据库启动 Python 服务，验证 HTTP 契约和重启后数据保留。
 4. 在线验收：显式使用本地账号验证模型、Garmin、Strava、高德和 Google，不纳入默认 CI，也不默认产生上传副作用。
 
 ## 后续整理

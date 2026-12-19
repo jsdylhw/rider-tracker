@@ -1,6 +1,6 @@
 {
   "schema_version": "rider_browser_http_surface.v1",
-  "description": "Migration baseline for the browser-facing Rider HTTP method/path surface. Ownership may move from Node to Python without silently changing these routes.",
+  "description": "Stable browser-facing Rider methods and paths served by Python Web.",
   "routes": [
     { "method": "POST", "path": "/api/jobs" },
     { "method": "GET", "path": "/api/jobs/capabilities" },

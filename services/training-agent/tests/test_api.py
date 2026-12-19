@@ -133,7 +133,17 @@ def test_phase_7a_user_profile_alias_adapts_flat_rider_settings(tmp_path, monkey
     assert empty.status_code == 200
 
 
-def test_phase_7a_rejects_untrusted_host_and_origin_before_api_handler(tmp_path, monkeypatch):
+def test_web_origin_uses_only_current_public_port(tmp_path, monkeypatch):
+    monkeypatch.setenv("PORT", "19087")
+    monkeypatch.delenv("APP_BASE_URL", raising=False)
+    _, client, _ = _prepare_api(tmp_path, monkeypatch)
+    for port, status in [(8000, 403), (8787, 403), (19087, 200)]:
+        response = client.get("/api/runtime-config/maps", headers={"origin": f"http://localhost:{port}"})
+        assert response.status_code == status
+
+
+def test_rejects_untrusted_host_and_origin_before_api_handler(tmp_path, monkeypatch):
+    monkeypatch.setenv("PORT", "8787")
     _, client, _ = _prepare_api(tmp_path, monkeypatch)
 
     bad_host = client.get("/api/runtime-config/maps", headers={"host": "attacker.example"})

@@ -1,4 +1,4 @@
-"""Opt-in Rider static entry. Default app.api and Node startup stay unchanged."""
+"""Public Rider Web entry for browser assets and APIs."""
 import os
 from pathlib import Path, PurePosixPath
 
@@ -71,7 +71,7 @@ class BrowserFiles(StaticFiles):
 
 
 def create_browser_app(asset_root=None, *, agent_url=None, agent_token=None):
-    app = FastAPI(title='Rider Browser Preview', middleware=list(api.app.user_middleware),
+    app = FastAPI(title='Rider Web', middleware=list(api.app.user_middleware),
                   exception_handlers=dict(api.app.exception_handlers))
     agent_url = agent_url if agent_url is not None else os.environ.get('RIDER_AGENT_PROCESS_URL')
     agent_edge = create_agent_proxy_router(api, agent_url, agent_token or os.environ.get('RIDER_AGENT_PROCESS_TOKEN', '')) if agent_url else create_agent_browser_router(api)

@@ -57,8 +57,6 @@ import { suite as pipElevationChartSuite } from "./unit/pip-elevation-chart.test
 import { suite as pipPreferencesSuite } from "./unit/pip-preferences.test.js";
 import { suite as rideSeriesChartSuite } from "./unit/ride-series-chart.test.js";
 import { suite as routeLibraryRendererSuite } from "./unit/route-library-renderer.test.js";
-import { suite as routeLibraryRoutesSuite } from "./unit/route-library-routes.test.js";
-import { suite as activityLibraryRoutesSuite } from "./unit/activity-library-routes.test.js";
 import { suite as routeContinuationSuite } from "./unit/route-continuation.test.js";
 import { suite as activityHistoryRendererSuite } from "./unit/activity-history-renderer.test.js";
 import { suite as activityDetailRendererSuite } from "./unit/activity-detail-renderer.test.js";
@@ -67,20 +65,14 @@ import { suite as activityRouteMapControllerSuite } from "./unit/activity-route-
 import { suite as fitBeaconClientSuite } from "./unit/fit-beacon-client.test.js";
 import { suite as serverArchitectureSuite } from "./unit/server-architecture.test.js";
 import { suite as incrementalPowerMetricsSuite } from "./unit/incremental-power-metrics.test.js";
-import { suite as oauthStateStoreSuite } from "./unit/oauth-state-store.test.js";
-import { suite as localApiSecuritySuite } from "./unit/local-api-security.test.js";
 import { suite as agentFloatingWindowSuite } from "./unit/agent-floating-window.test.js";
 import { suite as reportJobSuite } from "./unit/report-job-service.test.js";
 import { suite as agentCapabilitiesSuite } from "./unit/agent-capabilities.test.js";
 import { suite as safeMarkdownRendererSuite } from "./unit/safe-markdown-renderer.test.js";
 import { suite as agentRouteContractSuite } from "./unit/agent-route-contract.test.js";
-import { suite as personalFitAgentClientSuite } from "./unit/personal-fit-agent-client.test.js";
 import { suite as agentRouteServiceSuite } from "./unit/agent-route-service.test.js";
-import { suite as agentRoutesSuite } from "./unit/agent-routes.test.js";
 import { suite as agentRoutePlannerSuite } from "./unit/agent-route-planner.test.js";
-import { suite as localConfigSuite } from "./unit/local-config.test.js";
 import { suite as browserLauncherSuite } from "./unit/browser-launcher.test.js";
-import { suite as databasePreflightSuite } from "./unit/database-preflight.test.js";
 import { suite as narrationPlanSuite } from "./unit/narration-plan.test.js";
 import { suite as narrationTimelineSuite } from "./unit/narration-timeline.test.js";
 import { suite as routeNarrationServiceSuite } from "./unit/route-narration-service.test.js";
@@ -147,8 +139,6 @@ const suites = [
     pipPreferencesSuite,
     rideSeriesChartSuite,
     routeLibraryRendererSuite,
-    routeLibraryRoutesSuite,
-    activityLibraryRoutesSuite,
     routeContinuationSuite,
     activityHistoryRendererSuite,
     activityDetailRendererSuite,
@@ -157,20 +147,14 @@ const suites = [
     fitBeaconClientSuite,
     serverArchitectureSuite,
     incrementalPowerMetricsSuite,
-    oauthStateStoreSuite,
-    localApiSecuritySuite,
     agentFloatingWindowSuite,
     reportJobSuite,
     agentCapabilitiesSuite,
     safeMarkdownRendererSuite,
     agentRouteContractSuite,
-    personalFitAgentClientSuite,
     agentRouteServiceSuite,
-    agentRoutesSuite,
     agentRoutePlannerSuite,
-    localConfigSuite,
     browserLauncherSuite,
-    databasePreflightSuite,
     narrationPlanSuite,
     narrationTimelineSuite,
     routeNarrationServiceSuite,

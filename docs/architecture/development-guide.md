@@ -23,7 +23,7 @@ npm test
 - 浏览器交互或样式：`index.html`、`src/ui`、`src/styles`、`docs/architecture/frontend-architecture.md`。
 - 骑行状态、readiness 或设备控制：`src/domain/ride`、`src/domain/workout`、`src/app/realtime`。
 - 路线导入、编辑或开始骑行：`src/domain/route`、`src/app/services`、`src/adapters`。
-- Node Browser API：`src/server/index.js`、`src/server/routes`、`tests/contracts/rider-browser-http-api.v1.json`。
+- Browser API：`services/training-agent/app/browser.py`、`tests/contracts/rider-browser-http-api.v1.json`。
 - Python API 或持久化：`services/training-agent/app/api.py`、`storage/repositories`、`storage/database.py`。
 - Agent 行为：`agent/main_agent`、`agent/skills`、`agent/tools`；先读对应 Skill，再改 Tool 或 Service。
 - 外部平台：`services/training-agent/integrations`；正式代码不得依赖 `demos/`。
@@ -40,7 +40,7 @@ Browser -> Python Web :8787 -> services / repositories / SQLite / FIT
                   +-> persisted jobs -> Python Worker
 ```
 
-`npm run start:legacy` 保留旧 Node BFF :8787 → Python API :8000 回退路径；两套入口不要同时运行。
+也可使用当前 Python 环境运行 `python scripts/start-rider.py`。
 
 当前职责原则：
 
@@ -48,7 +48,7 @@ Browser -> Python Web :8787 -> services / repositories / SQLite / FIT
 | --- | --- | --- |
 | DOM、地图/街景、Web Bluetooth | Browser JS | 不迁入 Python |
 | 实时物理、readiness、控制命令 | `src/domain` / `src/app/realtime` | UI 不复制判断 |
-| Browser 同源入口 | Python Web | Node 仅作默认启动包装；旧 BFF 以 start:legacy 保留 |
+| Browser 同源入口 | Python Web | Node 仅作 npm 启动包装 |
 | 活动、路线和用户档案数据 | Python repository | Node 不应重新引入 SQLite DDL 或业务事务 |
 | Agent、路线规划、讲解 | Python | Tool 保持薄，确定性规则进入 service/domain |
 | Garmin、Strava、AMap、Google、LLM | Python integrations | 网络失败与业务校验失败分开处理 |
@@ -63,17 +63,9 @@ Browser -> Python Web :8787 -> services / repositories / SQLite / FIT
   持久化 owner 收敛；具体切片以 ADR 为准。
 - 阶段 6 已完成正式 Provider 与 `demos/` 解耦，并把报告重建、路线讲解接入持久化任务；其余同步
   工作流暂不为追求形式统一而强制迁移。
-- 当前重构方向是阶段 7：让 Python 分批实现 Browser API、安全、上传、OAuth 和静态资源等价能力。
-  默认入口已按用户决定切到 Python `:8787`，真实骑行与兼容观察仍待完成。
-- 阶段 7B 提供可选 `npm run start:browser-preview` 静态入口，默认 Python :8000；复用同一 Rider 页面，
-  这是早期同进程预览入口；当前默认使用独立 Agent 进程。48 项 Browser API 清单和未接通功能见 [入口迁移清单](../plans/python-browser-entry-checklist.md)。
-- FIT multipart 三入口已由 Python 接收并保存，Node 仅转发；单文件 32 MiB，需安装 `python-multipart`。
-  默认启动包装已切换，完整浏览器业务验收仍在推进。
-- `python scripts/start-rider.py` 提供无 Node 启动器的隔离预览：Browser Web 处理基础业务，
-  `app.agent_process` 复用原同步 Agent HTTP 执行，Worker 继续处理已有任务。`app.agent_proxy` 只转发，
-  不重试或重放；内部端口/令牌由启动器生成。Agent 退出时基础 API 保持可用；这不是新增持久恢复。
-  发布和回退见 [运行说明](python-release-runbook.md)。不要同时运行两套入口处理同一会话。
-- 默认端口已切换，先观察兼容，旧 Node 继续保留；阶段 10 才进行 Python namespace 和大规模目录整理。
+- Python Web 直接提供页面、FIT SDK、Browser API、OAuth 和上传。FIT 单文件上限 32 MiB。
+- 启动器生成私有 Agent 端口及令牌。Web 通过 `app.agent_proxy` 转发请求，失败时不重放。
+  Agent 退出后基础 API 仍可用。发布步骤见[运行说明](python-release-runbook.md)。
 
 本节只提供导航，不替代实时状态。开始任务时必须查看 `git status` 和 ADR 尾部；工作区中的实现可能尚未
 形成提交，不能直接当成已交付能力。
@@ -91,7 +83,6 @@ UI -> App -> Domain
 - `src/app`：一次用户操作的编排、store 和 view-model；可以依赖 Domain 和注入的 Adapter。
 - `src/adapters`：HTTP、Google、Strava、Bluetooth、FIT 和浏览器存储。
 - `src/ui`：View、renderer、事件绑定和展示。
-- `src/server`：迁移期 Node BFF。只保留浏览器边缘能力和机械代理，不新增后台领域逻辑。
 - `src/shared`：没有 Rider 业务含义的通用工具。
 
 如果一个修复同时涉及 UI 和规则，先把规则放到 Domain/App 并测试，再让 renderer 只消费结果。例如，
@@ -118,7 +109,7 @@ UI -> App -> Domain
 ```text
 路线页面输入
  -> Browser route planner/service
- -> Node /api/agent/chat
+ -> Python Web /api/agent/chat
  -> Python 独立 Route Agent（request_mode=route_plan）
  -> 澄清问题或真实路线 Tool（见 route-agent-implementation.md）
  -> Tool handler 校验结构化参数
@@ -185,16 +176,11 @@ service 的拒绝/排序，最后检查前端是否因 stale revision 或路线 
 讲解慢时分别记录排队、地点检索、模型组合和保存时间，不要只扩大 Browser HTTP 超时。路线切换后，
 旧 fingerprint 的迟到结果必须丢弃。
 
-## 6. Browser API 迁移规则
+## 6. Browser API 变更规则
 
-浏览器公开面由 `tests/contracts/rider-browser-http-api.v1.json` 固定。迁移一个接口时按以下顺序：
-
-1. 记录 Node 当前 method、path、status、JSON/文件响应和安全行为。
-2. 在 Python 实现同 URL、同输入和同错误语义。
-3. 同一 fixture 分别请求 Node 与 Python，比较契约而不是只比较 200 状态。
-4. 验证 Host、Origin、loopback/token、路径穿越和敏感错误脱敏。
-5. 切换 owner 后删除 Node 的业务实现，只保留必要代理。
-6. 当前默认已切到 Python :8787；完成剩余验收前保留 `start:legacy`，不要删除旧 Node。
+1. 核对 `tests/contracts/rider-browser-http-api.v1.json` 的方法和路径。
+2. 先补 Python Web 的请求、响应、错误状态和安全边界测试，再修改服务。
+3. 使用 `npm run test:integration` 验证真实 HTTP，故障路径增加 `npm run test:degraded`。
 
 ## 7. 排障方法
 
@@ -258,7 +244,7 @@ git diff --check
 - 异步 UI：覆盖初始状态、请求完成后的第二次 store 更新、过期响应和重试。
 - 持久化：覆盖成功、事务中途失败回滚、重复请求和旧数据兼容。
 - 外部 Provider：使用 fixture 测确定性解析；真实网络只作为单独验收，记录网络与代码结论。
-- Browser API：Node/Python 契约对照、安全边界和错误状态。
+- Browser API：Python HTTP 契约、安全边界和错误状态。
 - 实时骑行：readiness 与实际 start 使用同一结论，并验证 debug 不越过安全规则。
 
 测试全部通过不等于完成。还要检查调用链中是否存在未被套件覆盖的状态转换、跨进程字段和真实数据形态。

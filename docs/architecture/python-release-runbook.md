@@ -1,6 +1,6 @@
 # Python 入口发布与回退
 
-当前 `npm start` 已按用户决定切换为 Node 包装 Python 统一启动器，浏览器直接访问 Python，默认公共端口 8787。旧 Node BFF 保留为 `npm run start:legacy`。这是可回退的默认入口切换，真实骑行和兼容观察尚未完成，不代表满足删除旧入口的全部门槛。
+`npm start` 和 `python scripts/start-rider.py` 启动同一 Python Web，默认公共端口 8787。
 
 ## 构建
 
@@ -21,7 +21,7 @@ python -m pip install -e services/training-agent
 python scripts/start-rider.py
 ```
 
-首次使用时按 config.yaml.example 创建自己的 config.yaml。预览默认监听 127.0.0.1:8000；实际端口遵循统一配置，可用 --port 覆盖。设置数据根目录时使用绝对路径，以便不同发布目录指向同一数据。不要同时启动多个处理同一端口的入口。
+首次使用时按 config.yaml.example 创建自己的 config.yaml。默认监听 127.0.0.1:8787；实际端口遵循统一配置，可用 --port 覆盖。设置数据根目录时使用绝对路径，以便不同发布目录指向同一数据。不要同时启动多个处理同一端口的入口。
 
 已有环境且依赖满足时不必重新安装。Linux x86_64 / Python 3.13 的已验证环境另提供版本约束：
 
@@ -37,13 +37,13 @@ Agent 或 Worker 退出会提示相关功能不可用，页面和普通 API 保�
 
 ## 切换与回退演练
 
-1. 保留当前源码、Python 环境与可工作的 Node 入口。记录正在使用的绝对数据库/文件路径，不复制凭据到发布产物。
+1. 保留上一个可用的 Python 发布版本及环境，记录数据库和文件路径。
 2. 退出旧启动器，确认端口释放，再启动 Python 入口。OAuth redirect URI 必须指向当前入口；不能在两个入口间接力一个授权回调。
 3. 检查活动、FIT 详情、路线、会话与任务状态；切换不会清除数据，也不会恢复进程内的浏览器会话或 OAuth state。
-4. 回退时退出 Python 启动器，在原源码目录执行 npm run start:legacy，使用同一套数据路径。重新打开页面；若正在授权，重新发起授权。
+4. 如需回退，停止当前进程，确认数据库版本兼容后启动上一个 Python 发布版本。重新打开页面并重新发起未完成的授权。
 5. 本次无额外数据库 schema 变更，不需要倒退 schema 或还原备份。未来版本若有 schema 变更，应使用其专门回退说明，不能套用本步骤。
 
-HTTP 集成测试使用临时数据执行同端口 Python → Node → Python，检查活动/路线/会话读取及回退期间的档案写入保留。该证据不替代真实账号 OAuth、浏览器设备操作、Windows 或长期兼容观察。
+HTTP 集成测试使用临时数据检查同端口 Web 重启后的活动、路线、会话和档案。
 
 ## 实际浏览器冒烟
 
@@ -53,7 +53,7 @@ HTTP 集成测试使用临时数据执行同端口 Python → Node → Python，
 
 ## 尚未通过的最终切换门槛
 
-独立 Python 启动器已隔离 Web 与 Agent；直接 app.browser:app 未配置私有 Agent URL 时仍为兼容的同进程模式。已有 Worker 只承接部分任务，Agent 同步执行尚未任务化。完整浏览器/设备及真实 OAuth、Windows 干净环境完整业务验收和兼容观察期仍未完成。Windows 原生生命周期已用隔离产物验证。按冻结架构保留 Node 兼容入口，不删除旧服务，也不将流式进度显示或进程隔离作为持久恢复证据。
+独立 Python 启动器已隔离 Web 与 Agent；直接 app.browser:app 未配置私有 Agent URL 时仍为兼容的同进程模式。已有 Worker 只承接部分任务，Agent 同步执行尚未任务化。完整浏览器/设备及真实 OAuth、Windows 干净环境完整业务验收和兼容观察期仍未完成。Windows 原生生命周期已用隔离产物验证。
 
 
 ## Windows 原生补验与依赖条件
@@ -77,7 +77,7 @@ HTTP 集成测试使用临时数据执行同端口 Python → Node → Python，
 | 浏览器与设备 | 在 Python 入口完成设备连接、开始/结束一次骑行、保存 FIT 和活动详情读取；检查讲解及路线预览 | 真实设备和完整骑行记录；HTTP 与无设备浏览器测试不覆盖此链路 |
 | 兼容观察 | 用户开始试用时确定观察起止及常用业务范围，期间记录 FIT、路线、会话、讲解和账号功能的结果，包含重启后读取已有数据；结束时逐项复核并保留异常 | 尚未开始有明确范围的日常试用；不能把进程空跑或一次回归算作观察周期 |
 
-正式切换前还需复核冻结架构的全部门槛及数据库升级/备份证据，以上清单不是对门槛的缩减。现在默认使用 Python 公共入口；授权或观察期间发现异常时，先记录已有业务结果，再依照回退步骤退出 Python 入口并回到 npm run start:legacy，避免重复执行外部操作。
+授权或观察期间发现异常时，先核实已产生的业务结果，避免重复执行外部操作。
 
 ## Windows 干净环境安装补验
 
@@ -89,7 +89,7 @@ HTTP 集成测试使用临时数据执行同端口 Python → Node → Python，
 
 ## 默认入口切换与端口
 
-`npm start` → `scripts/start-python.js` → `scripts/start-rider.py --public-entry`，Node 仅负责选择 Python、转发输出和打开浏览器。Python 管理 Web、私有 Agent 和 Worker，读取统一配置。公共入口遵循 `HOST`/`PORT` 或 `rider.host/port`，默认 127.0.0.1:8787；`npm start -- --port 9000` 可临时覆盖。直接 Python 使用 `--public-entry` 得到相同行为，不带该选项仍保留原预览端口选择。
+`npm start` → `scripts/start-python.js` → `scripts/start-rider.py --public-entry`，Node 仅负责选择 Python、转发输出和打开浏览器。Python 管理 Web、私有 Agent 和 Worker，读取统一配置。公共入口遵循 `HOST`/`PORT` 或 `rider.host/port`，默认 127.0.0.1:8787；`npm start -- --port 9000` 可临时覆盖。直接运行 Python 使用相同的公共端口配置。
 
 Ctrl+C 关闭启动器；Node 退出时控制管道 EOF 通知 Python 清理伴随进程，不在 Windows 上用强制终止代替正常退出。切换前退出旧进程，不同时占用公共端口。Strava 登录已由用户反馈通过，但当时具体入口未经确认，仍不能据此声明新默认入口的所有账号及骑行链路验收完成。
 

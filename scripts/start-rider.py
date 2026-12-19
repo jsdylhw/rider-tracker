@@ -24,7 +24,7 @@ def main():
     parser.add_argument('--host')
     parser.add_argument('--port', type=int)
     parser.add_argument('--assets', type=Path)
-    parser.add_argument('--public-entry', action='store_true', help='Use Rider public host/port (default 8787).')
+    parser.add_argument('--public-entry', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--parent-stdin', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.worker_only and args.without_worker:
@@ -39,14 +39,14 @@ def main():
             parser.error('--assets must contain index.html')
         env['RIDER_BROWSER_ASSET_ROOT'] = str(asset_root)
     env['PYTHONUNBUFFERED'] = '1'
-    default_host = (env.get('HOST') or '127.0.0.1') if args.public_entry else env['PERSONAL_FIT_AGENT_HOST']
-    default_port = (env.get('PORT') or '8787') if args.public_entry else env['PERSONAL_FIT_AGENT_PORT']
+    default_host = env.get('HOST') or '127.0.0.1'
+    default_port = env.get('PORT') or '8787'
     host = args.host or default_host
     port = args.port if args.port is not None else int(default_port)
     if not 1 <= port <= 65535:
         parser.error('port must be between 1 and 65535')
-    env['PERSONAL_FIT_AGENT_HOST'] = host
-    env['PERSONAL_FIT_AGENT_PORT'] = str(port)
+    env['HOST'] = host
+    env['PORT'] = str(port)
     subprocess.run([sys.executable, str(ROOT / 'scripts/database-tool.py'), 'ensure', '--quiet'],
                    cwd=ROOT, env=env, check=True)
     children = []

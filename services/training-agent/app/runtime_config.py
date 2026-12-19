@@ -1,4 +1,4 @@
-"""Rider's Python launch environment; compatibility with the legacy Node entry.
+"""Shared runtime environment for Rider Web, Worker and command-line tools.
 
 This is startup-only: never print the resulting environment (it contains secrets).
 """
@@ -72,16 +72,6 @@ def build_runtime_environment(root: Path, config_path: Path, values: dict, envir
     default('TRAINING_AGENT_DB_PATH', env['RIDER_TRACKER_DB_PATH'])
     default('TRAINING_AGENT_MANAGED_DATABASE', '1')
     default('RIDER_PROJECT_ROOT', root)
-    try:
-        endpoint = urlsplit(env.get('PERSONAL_FIT_AGENT_URL', ''))
-        host = endpoint.hostname if endpoint.scheme in {'http', 'https'} else None
-        port = endpoint.port if host else None
-    except ValueError:
-        host = port = None
-    default('PERSONAL_FIT_AGENT_HOST', host or backend.get('host') or '127.0.0.1')
-    default('PERSONAL_FIT_AGENT_PORT', port or backend.get('port') or '8000')
-    default('PERSONAL_FIT_AGENT_URL', f"http://{env['PERSONAL_FIT_AGENT_HOST']}:{env['PERSONAL_FIT_AGENT_PORT']}")
-    default('PERSONAL_FIT_AGENT_TOKEN', values.get('web_api_token'))
     default('PYTHON_EXECUTABLE', backend.get('python_executable'))
     default('TRAINING_AGENT_CONFIG_PATH', config_path)
     key = str(section('google').get('api_key') or '').strip()

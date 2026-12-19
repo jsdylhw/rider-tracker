@@ -2,7 +2,7 @@
 
 文档分为三部分：**项目结构、代码处理规划、项目改动日志**。先看结构了解现状，需要安排工作时再看规划；历史日志不作为当前实现的依据。
 
-用户安装和启动见 [项目 README](../README.md)。当前默认入口是 `npm start` → Python Web；旧 Node 入口通过 `npm run start:legacy` 回退。
+用户安装和启动见 [项目 README](../README.md)。当前默认入口是 `npm start` → Python Web。也可直接运行 `python scripts/start-rider.py`。
 
 ## 1. 项目结构 · architecture
 
